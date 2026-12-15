@@ -32,6 +32,20 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(self.meetings["2024-09-18"]["delta_bp"], 50)
         self.assertIn("cycle_first", self._tags("2024-09-18"))
 
+    def test_2022_cycle_magnitude_and_gap(self):
+        from datetime import date
+
+        events = json.loads((ROOT / "public" / "data" / "events.json").read_text(encoding="utf-8"))
+        hikes = [
+            event for event in events
+            if event.get("kind") == "action" and event.get("direction") == "hike"
+            and "2022-03-16" <= event["date"] <= "2023-07-26"
+        ]
+        self.assertEqual(len(hikes), 11)
+        self.assertEqual(sum(event["delta_bp"] for event in hikes), 525)
+        self.assertEqual((date(2024, 9, 18) - date(2023, 7, 26)).days, 420)
+        self.assertEqual((date(2023, 7, 26) - date(2022, 3, 16)).days, 497)
+
     def test_march_2020_dates_stay_distinct(self):
         early = self.meetings["2020-03-02"]
         later = self.meetings["2020-03-15"]

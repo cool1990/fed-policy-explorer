@@ -24,6 +24,12 @@ export function formatBp(delta: number | null | undefined): string {
   return `${text} bp`;
 }
 
+export function decisionText(decision: string | null | undefined, delta: number | null | undefined, status?: string): string {
+  const label = decisionLabel(decision, status);
+  if (decision === "hike" || decision === "cut" || decision === "hold") return `${label} ${formatBp(delta)}`;
+  return label;
+}
+
 export function decisionLabel(decision: string | null | undefined, status?: string): string {
   if (decision === "hike") return "加息";
   if (decision === "cut") return "降息";
@@ -37,7 +43,23 @@ export function kindLabel(kind: string): string {
   if (kind === "unscheduled") return "临时会议";
   if (kind === "notation") return "记名投票";
   if (kind === "cancelled") return "已取消";
+  if (kind === "framework") return "政策框架";
   return "例会";
+}
+
+export function summaryStatusLabel(status: string | undefined, hasSummary: boolean): string {
+  const labels: Record<string, string> = {
+    complete: "完整中文总结",
+    partial: "部分中文总结",
+    excerpt: "仅声明摘录",
+    source_pending: "已有原文，待总结",
+    link_only: "仅官方链接",
+    unpublished: "未公开",
+    import_pending: "待导入",
+    unverified: "待核实",
+  };
+  if (status && labels[status]) return labels[status];
+  return hasSummary ? "完整中文总结" : "待核实";
 }
 
 export const DOC_LABEL: Record<string, string> = {

@@ -423,14 +423,9 @@ RANGE_TO_RE = re.compile(
 def parse_statement_decision(paragraphs: list[str]) -> dict | None:
     text = " ".join(paragraphs)
     window = text
-    maintain = re.search(
-        r"decided to maintain the target range for the federal funds rate at\s+(.+?percent)",
-        window,
-        re.I,
-    )
-    if maintain:
-        levels = _range_from_fragment(maintain.group(1))
-        return {"direction": "hold", "delta_bp": 0, "after": levels, "raw": maintain.group(0)}
+    hold = _parse_hold(window)
+    if hold:
+        return hold
     lower = re.search(
         r"decided to lower the target range for the federal funds rate\s+(.+?)(?:\.|In addition|The Committee will continue|$)",
         window,
@@ -468,6 +463,42 @@ def parse_statement_decision(paragraphs: list[str]) -> dict | None:
             "note": "声明写明建立目标区间，没有给出唯一基点幅度。",
         }
     return None
+
+
+def _parse_hold(window: str) -> dict | None:
+    """A hold must be the decision sentence about the federal funds rate itself.
+
+    keep / maintain / leave unchanged are accepted. Forward guidance
+    ("expects ... to maintain"), dissents, the discount rate, and reserve
+    rates do not match this pattern.
+    """
+    match = re.search(
+        r"decided(?:\s+today)?\s+to\s+"
+        r"(?:maintain|keep|leave(?:\s+unchanged)?)\s+"
+        r"(?:the\s+|its\s+)?target(?:\s+range)?\s+for\s+the\s+federal\s+funds\s+rate"
+        r"(?:\s+unchanged|\s+at\s+(.+?percent))?",
+        window,
+        re.I,
+    )
+    if not match:
+        return None
+    fragment = match.group(1) or ""
+    after = _range_from_fragment(fragment) if fragment else None
+    if after is None and fragment and " to " not in fragment.lower():
+        token = re.split(r"\s*percent", fragment, maxsplit=1, flags=re.I)[0].strip(" .")
+        value = parse_rate_token(token)
+        if value is not None:
+            after = {"kind": "point", "lower": value, "upper": value}
+    result = {
+        "direction": "hold",
+        "delta_bp": 0 if after else None,
+        "after": after,
+        "raw": match.group(0),
+        "confidence": "high" if after else "low",
+    }
+    if after is None:
+        result["note"] = "声明写了维持联邦基金目标，但没有读出唯一水平。"
+    return result
 
 
 def _move(direction: str, fragment: str, raw: str, point_target: bool = False) -> dict:

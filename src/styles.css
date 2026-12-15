@@ -15,7 +15,7 @@ a { color: #163a5f; }
 h1, h2, h3 { font-weight: 600; margin: 0; }
 .app { max-width: 1280px; margin: 0 auto; padding: 12px 16px 48px; }
 .app.with-drawer { margin-right: min(440px, 100vw); }
-.top, .toolbar, .metric-bar, .top-actions, .filters, .stats, .group, .collapse-row, .drawer-bar, .tabs {
+.top, .toolbar, .metric-bar, .top-actions, .filters, .stats, .group, .collapse-row, .drawer-bar, .tabs, .chart-title, .history-read {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
 }
 .top { justify-content: space-between; margin-bottom: 8px; }
@@ -28,7 +28,18 @@ h1, h2, h3 { font-weight: 600; margin: 0; }
 .chip { display: inline-flex; gap: 4px; align-items: center; background: #fff; border: 1px solid #e6e9ee; padding: 2px 6px; }
 .chart-wrap { background: #fff; border: 1px solid #e6e9ee; padding: 4px 4px 8px; }
 .chart-host { width: 100%; }
-.chart-caption { padding: 0 8px; font-size: 12px; }
+.chart-caption, .cycle-line, .history-read { padding: 4px 8px; font-size: 12px; }
+.chart-title h2 { font-size: 16px; }
+.history-read, .cycle-line { background: #fff; border: 1px solid #e6e9ee; margin: 6px 0; }
+.data-status { position: relative; }
+.data-status table { font-size: 12px; background: #fff; }
+.is-fullscreen .meeting-list, .is-fullscreen .method, .is-fullscreen .stats { display: none; }
+.is-fullscreen .chart-host { min-height: 70vh; }
+.prose p.is-highlight { background: #f8efe8; }
+.macro { width: 100%; border-collapse: collapse; font-size: 12px; }
+.macro th, .macro td { border-bottom: 1px solid #eef1f4; text-align: left; padding: 3px; }
+.mobile-only { display: none; }
+button:disabled { opacity: 0.45; cursor: default; }
 .num { font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .meeting-list, .method { margin-top: 12px; background: #fff; border: 1px solid #e6e9ee; padding: 8px; }
 .section-toggle { font-weight: 600; }
@@ -39,8 +50,8 @@ tr.is-selected { background: #f8efe8; }
 .method p { margin: 8px 0; }
 .status { padding: 16px; }
 .drawer {
-  position: fixed; top: 0; right: 0; width: min(440px, 100vw); height: 100vh;
-  background: #fff; border-left: 1px solid #d5dbe3; z-index: 5; overflow: auto;
+  position: fixed; top: 0; right: 0; width: min(440px, 100vw); height: 100vh; height: 100dvh;
+  background: #fff; border-left: 1px solid #d5dbe3; z-index: 30; overflow: auto;
   box-shadow: -8px 0 24px rgba(22, 36, 48, 0.06);
 }
 .drawer-bar { position: sticky; top: 0; background: #fff; padding: 8px; border-bottom: 1px solid #e6e9ee; }
@@ -56,6 +67,18 @@ tr.is-selected { background: #f8efe8; }
 .cluster-pop { position: fixed; left: 16px; bottom: 16px; background: #fff; border: 1px solid #d5dbe3; padding: 8px; z-index: 6; display: grid; gap: 4px; }
 @media (max-width: 800px) {
   .stats { grid-template-columns: 1fr 1fr; }
+  .app { padding: 8px 8px 32px; }
   .app.with-drawer { margin-right: 0; }
-  .drawer { width: 100vw; }
+  body:has(.drawer) { overflow: hidden; }
+  .drawer {
+    inset: 0; width: 100%; max-width: none; height: 100dvh;
+    border: 0; box-shadow: none; z-index: 40;
+  }
+  .drawer-bar { z-index: 2; }
+  .drawer-bar button { min-height: 40px; }
+  .mobile-only { display: inline-flex; }
+  .secondary-tools { display: none; }
+  .app.tools-open .secondary-tools { display: flex; }
+  .metric-bar, .toolbar, .chart-title { align-items: stretch; }
+  .chart-host { min-height: 280px; }
 }

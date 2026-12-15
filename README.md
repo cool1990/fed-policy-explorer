@@ -43,7 +43,8 @@ python3 scripts/update_data.py
 
 | 序列 | 来源 | 规则 |
 |---|---|---|
-| 有效利率 | 理事会 H.15 `RIFSPFF_N.B`，即 FRED `DFF` 的官方来源 | 1954-07-01 起的营业日数据，百分比。非交易日和 `ND` 留空，不前填 |
+| 有效利率 · 月均（默认） | FRED `FEDFUNDS`，即 H.15 月均 | 1954-07 起，每个已公布完整自然月一个值，单位 %。覆盖当月每个日历日，**不是**营业日平均。未结束的月份不生成临时值 |
+| 有效利率 · 日度 | 理事会 H.15 `RIFSPFF_N.B`，即 FRED `DFF` 的官方来源 | 1954-07-01 起的营业日数据，百分比。非交易日和 `ND` 留空，不前填 |
 | 目标利率 | FRED `DFEDTAR` | 1982-09-27 至 2008-12-15。1994-02-04 以前是历史重建，图中用虚线 |
 | 目标区间 | FRED `DFEDTARL`、`DFEDTARU` | 2008-12-16 起。中点只是可关闭的参考线 |
 | 衰退 | FRED `USREC` | 连续为 1 的月份，从首月月初画到末月月末 |
@@ -53,9 +54,9 @@ python3 scripts/update_data.py
 | 会议 | [历史档案](https://www.federalreserve.gov/monetarypolicy/fomc_historical_year.htm) 与 [近期日历](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) | 会议标记用结束日，政策动作优先用公告日，阶梯用目标序列首次出现新水平的日期 |
 | 主席 | [理事会成员表](https://www.federalreserve.gov/aboutthefed/bios/board/boardmembership.htm) | 只画主席，空档不填 |
 
-月度序列是最新修订值，图下有“不能代表会议当日已知信息”的提示。有效利率的日常波动不用来判断加息或降息。
+月度序列是最新修订值，图下有“不能代表会议当日已知信息”的提示。有效利率的日常波动不用来判断加息或降息。月均和日度用图表标题旁的「月均｜日度」切换，地址栏参数是 `rateFreq=monthly` 或 `rateFreq=daily`。旧链接没有这个参数时打开月均。
 
-初请失业金（FRED `ICSA`）这一期没有放进快照：FRED 网站在构建时没有返回文件，也没有找到免密钥的完整历史批量文件。选择该指标会看到暂无数据，主图不受影响。
+初请失业金（FRED `ICSA`）在能下载到官方 CSV 时进入选择器。下载失败或快照为空时，选择器禁用该项并写明原因，主图不受影响。
 
 ## 拐点
 
@@ -98,7 +99,7 @@ python3 scripts/update_data.py --offline
 
 `.github/workflows/pages.yml`：拉取请求只做测试和构建。推到 `main`、手动触发和每天 14:30 UTC 的定时任务，在测试通过后发布 GitHub Pages。定时刷新如果抓取失败，会退回上一次提交的快照，不用空数据覆盖站点。
 
-仓库页的地址会是 `https://cool1990.github.io/fed-policy-explorer/`。Pages 需要在仓库设置里把来源选成 GitHub Actions。这个仓库目前还没有已发布的站点；工作流合入 `main` 并且有 Pages 权限之后才会上线。
+仓库页是 `https://cool1990.github.io/fed-policy-explorer/`。Pages 来源是 GitHub Actions。推到 `main` 后由工作流发布；拉取请求只跑测试和构建，不部署。本次改动在独立分支上，合并前线上仍是上一版。
 
 ## 覆盖
 
@@ -107,7 +108,7 @@ python3 scripts/update_data.py --offline
 - 有效利率：1954-07-01 至 2026-12-11，营业日
 - 目标区间：2008-12-16 的 0%–0.25%，至 2026-12-14 的 4.00%–4.25%
 - 会议 905 场，其中调息动作匹配到会议 141 次，另有 45 次目标变化没有对应会议，按生效日单独标出
-- 声明全文 192，纪要或历史记录全文 42，中文总结 155
+- 声明全文 192，纪要或历史记录全文 42。完整中文总结只计已写好的中文决策与经济判断；声明摘录另行计数，不再算进总结。分年数字见 `docs/coverage-v1.1.md`
 - 1954 至 2026 的会议年份没有整年缺失
 - 四次重点会议可以在站内读声明、纪要和带段落位置的中文总结：2022-03-16、2023-07-26、2024-07-31、2024-09-18
 
