@@ -50,8 +50,8 @@ tr.is-selected { background: #f8efe8; }
 .method p { margin: 8px 0; }
 .status { padding: 16px; }
 .drawer {
-  position: fixed; top: 0; right: 0; width: min(440px, 100vw); height: 100vh;
-  background: #fff; border-left: 1px solid #d5dbe3; z-index: 5; overflow: auto;
+  position: fixed; top: 0; right: 0; width: min(440px, 100vw); height: 100vh; height: 100dvh;
+  background: #fff; border-left: 1px solid #d5dbe3; z-index: 30; overflow: auto;
   box-shadow: -8px 0 24px rgba(22, 36, 48, 0.06);
 }
 .drawer-bar { position: sticky; top: 0; background: #fff; padding: 8px; border-bottom: 1px solid #e6e9ee; }
@@ -67,10 +67,18 @@ tr.is-selected { background: #f8efe8; }
 .cluster-pop { position: fixed; left: 16px; bottom: 16px; background: #fff; border: 1px solid #d5dbe3; padding: 8px; z-index: 6; display: grid; gap: 4px; }
 @media (max-width: 800px) {
   .stats { grid-template-columns: 1fr 1fr; }
+  .app { padding: 8px 8px 32px; }
   .app.with-drawer { margin-right: 0; }
-  .drawer { width: 100vw; }
+  body:has(.drawer) { overflow: hidden; }
+  .drawer {
+    inset: 0; width: 100%; max-width: none; height: 100dvh;
+    border: 0; box-shadow: none; z-index: 40;
+  }
+  .drawer-bar { z-index: 2; }
+  .drawer-bar button { min-height: 40px; }
   .mobile-only { display: inline-flex; }
   .secondary-tools { display: none; }
   .app.tools-open .secondary-tools { display: flex; }
   .metric-bar, .toolbar, .chart-title { align-items: stretch; }
+  .chart-host { min-height: 280px; }
 }

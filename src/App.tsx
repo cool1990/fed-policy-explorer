@@ -334,7 +334,7 @@ export function App() {
             commit({ ...view, ...nextWindow });
           }}>
             <option value="">选择</option>
-            {cycles.slice(-12).map((cycle) => (
+            {cycles.map((cycle) => (
               <option key={cycle.id} value={cycle.id}>
                 {cycle.start.slice(0, 4)} {cycle.direction === "hike" ? "加息" : "降息"} {cycle.start} 至 {cycle.end}
               </option>

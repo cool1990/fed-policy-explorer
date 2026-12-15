@@ -65,6 +65,7 @@ export function RateChart(props: Props) {
     const instance = echarts.init(host.current, undefined, { renderer: "canvas" });
     chart.current = instance;
     props.onChart(instance);
+    (window as Window & { __fedChart?: echarts.ECharts | null }).__fedChart = instance;
     const onZoom = () => {
       if (suppress.current || propsRef.current.measuring) return;
       const option = instance.getOption() as { dataZoom?: Array<{ startValue?: number; endValue?: number }> };
@@ -76,12 +77,6 @@ export function RateChart(props: Props) {
     };
     instance.on("datazoom", onZoom);
     instance.on("click", (params) => {
-      const native = params.event?.event as MouseEvent | undefined;
-      if (native?.shiftKey || propsRef.current.measuring) {
-        const date = dateFromPixel(instance, native?.offsetX ?? 0, native?.offsetY ?? 0);
-        if (date) propsRef.current.onMeasurePoint(date, Boolean(native?.shiftKey));
-        return;
-      }
       const data = params.data as { cluster?: PlotPoint[] } | undefined;
       const cluster = data?.cluster;
       if (!cluster?.length) {
@@ -104,21 +99,27 @@ export function RateChart(props: Props) {
       }
     });
     const zr = instance.getZr();
-    const onMouse = (phase: "down" | "up") => (event: { event?: MouseEvent; offsetX: number; offsetY: number }) => {
+    const onMouse = (_phase: "down" | "up") => (event: { event?: MouseEvent; offsetX: number; offsetY: number }) => {
       const native = event.event;
-      if (!native?.shiftKey && !(phase === "down" && propsRef.current.measuring)) return;
-      if (!native?.shiftKey && phase === "up") return;
+      if (!native?.shiftKey) return;
       const date = dateFromPixel(instance, event.offsetX, event.offsetY);
       if (date) propsRef.current.onMeasurePoint(date, Boolean(native?.shiftKey));
     };
     zr.on("mousedown", onMouse("down"));
     zr.on("mouseup", onMouse("up"));
+    zr.on("click", (event) => {
+      const native = event.event as MouseEvent | undefined;
+      if (!propsRef.current.measuring || native?.shiftKey) return;
+      const date = dateFromPixel(instance, event.offsetX, event.offsetY);
+      if (date) propsRef.current.onMeasurePoint(date, false);
+    });
     const observer = new ResizeObserver(() => instance.resize());
     observer.observe(host.current);
     return () => {
       observer.disconnect();
       instance.dispose();
       chart.current = null;
+      (window as Window & { __fedChart?: echarts.ECharts | null }).__fedChart = null;
       propsRef.current.onChart(null);
     };
   }, [props.onChart]);
@@ -161,33 +162,52 @@ export function RateChart(props: Props) {
 }
 
 function dateFromPixel(instance: echarts.ECharts, x: number, y: number): string | null {
-  const value = instance.convertFromPixel({ xAxisIndex: 0 }, [x, y]);
-  const stamp = Array.isArray(value) ? Number(value[0]) : Number(value);
-  if (!Number.isFinite(stamp)) return null;
-  return fromUtcNoon(stamp);
+  const option = instance.getOption() as { xAxis?: Array<{ gridIndex?: number }>; yAxis?: Array<{ gridIndex?: number; min?: number; max?: number }> };
+  const xAxes = option.xAxis || [];
+  const yAxes = option.yAxis || [];
+  let fallback: number | null = null;
+  for (let yIndex = 0; yIndex < yAxes.length; yIndex += 1) {
+    const xIndex = xAxes.findIndex((axis) => (axis.gridIndex ?? 0) === (yAxes[yIndex].gridIndex ?? 0));
+    if (xIndex < 0) continue;
+    const value = instance.convertFromPixel({ xAxisIndex: xIndex, yAxisIndex: yIndex }, [x, y]);
+    const stamp = Array.isArray(value) ? Number(value[0]) : NaN;
+    const level = Array.isArray(value) ? Number(value[1]) : NaN;
+    if (!Number.isFinite(stamp)) continue;
+    const axis = yAxes[yIndex];
+    const min = typeof axis.min === "number" ? axis.min : null;
+    const max = typeof axis.max === "number" ? axis.max : null;
+    const inside = (min === null || level >= min - 0.5) && (max === null || level <= max + 0.5);
+    if (inside) return fromUtcNoon(stamp);
+    fallback = stamp;
+  }
+  return fallback === null ? null : fromUtcNoon(fallback);
 }
 
 function buildOption(props: Props, width: number): echarts.EChartsOption {
   const show = (layer: string) => props.layers.includes(layer);
   const spanDays = Math.max(1, daysBetween(props.from, props.to));
   const monthly = props.rateFreq === "monthly";
+  const narrow = width < 640;
+  const padLeft = narrow ? 44 : 64;
+  const padRight = narrow ? 12 : 72;
   const grids: echarts.GridComponentOption[] = [];
   const xAxes: echarts.XAXisComponentOption[] = [];
   const yAxes: echarts.YAXisComponentOption[] = [];
   const series: echarts.SeriesOption[] = [];
   let top = 36;
   const eventGrid = grids.length;
-  grids.push({ left: 64, right: 72, top, height: 22 });
+  grids.push({ left: padLeft, right: padRight, top, height: 22 });
   xAxes.push(axis(eventGrid, false, spanDays));
   yAxes.push({ type: "value", gridIndex: eventGrid, min: 0, max: 1, show: false });
   top += 28;
   const mainGrid = grids.length;
-  grids.push({ left: 64, right: 72, top, height: 320 });
+  grids.push({ left: padLeft, right: padRight, top, height: narrow ? 260 : 320 });
   xAxes.push(axis(mainGrid, true, spanDays));
   yAxes.push({
     type: "value",
     gridIndex: mainGrid,
-    scale: true,
+    min: 0,
+    scale: false,
     name: "%",
     axisLabel: { formatter: (value: number) => value.toFixed(2), fontFamily: "ui-monospace, monospace" },
     splitLine: { lineStyle: { color: "#e6e9ee" } },
@@ -208,7 +228,7 @@ function buildOption(props: Props, width: number): echarts.EChartsOption {
   top += 328;
   const chairGrid = grids.length;
   if (props.showChairs) {
-    grids.push({ left: 64, right: 72, top, height: 22 });
+    grids.push({ left: padLeft, right: padRight, top, height: 22 });
     xAxes.push(axis(chairGrid, false, spanDays));
     yAxes.push({ type: "value", gridIndex: chairGrid, min: 0, max: 1, show: false });
     top += 28;
@@ -341,7 +361,7 @@ function buildOption(props: Props, width: number): echarts.EChartsOption {
     const collapsed = props.collapsed.includes(indicator.id);
     const height = collapsed ? 18 : 120;
     const gridIndex = grids.length;
-    grids.push({ left: 64, right: 72, top, height });
+    grids.push({ left: padLeft, right: padRight, top, height });
     xAxes.push(axis(gridIndex, false, spanDays));
     yAxes.push({
       type: "value",
@@ -373,7 +393,7 @@ function buildOption(props: Props, width: number): echarts.EChartsOption {
 
   return {
     animation: false,
-    legend: { type: "scroll", top: 0, left: 64, right: 80, textStyle: { fontSize: 11 } },
+    legend: { type: "scroll", top: 0, left: padLeft, right: narrow ? 8 : 80, textStyle: { fontSize: 11 } },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     tooltip: { trigger: "axis", confine: true, formatter: (params) => tooltip(params, props) },
     grid: grids,
