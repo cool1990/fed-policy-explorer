@@ -197,6 +197,13 @@ SERIES_META = {
 
 def main() -> int:
     offline = "--offline" in sys.argv
+    # The published statements and minutes are not all in the HTML cache.
+    # Rebuilding meetings from an empty cache would drop those texts, so the
+    # V1.1 path keeps them and still refreshes series that can be checked.
+    if "--rebuild-meetings" not in sys.argv:
+        from lib.v11_publish import publish_preserved
+
+        return publish_preserved(offline)
     fetched_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     notes = []
     FRED.mkdir(parents=True, exist_ok=True)
@@ -250,11 +257,11 @@ def main() -> int:
     return 0
 
 
-def fetch(url: str, dest: Path, timeout: int = 60, retries: int = 3) -> bool:
+def fetch(url: str, dest: Path, timeout: int = 60, retries: int = 3, refresh: bool = False) -> bool:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists() and dest.stat().st_size > 400:
-        head = dest.read_text(encoding="utf-8", errors="replace")[:400].lower()
-        if "page not found" not in head and "<title>error" not in head:
+    if not refresh and dest.exists() and dest.stat().st_size > 400:
+        head = dest.read_bytes()[:400].lower()
+        if b"page not found" not in head and b"<title>error" not in head:
             return True
     last = None
     for attempt in range(retries):
@@ -277,12 +284,26 @@ def fetch(url: str, dest: Path, timeout: int = 60, retries: int = 3) -> bool:
 
 def ensure_h15(notes: list[str], offline: bool) -> None:
     needed = [FRED / f"{name}.csv" for name in ("DFF", "DGS2", "DGS10")]
-    if all(path.exists() and path.stat().st_size > 1000 for path in needed):
+    have_cache = all(path.exists() and path.stat().st_size > 1000 for path in needed)
+    if offline:
+        if not have_cache and not H15_ZIP.exists():
+            notes.append("离线模式且没有 H.15 快照，未把失败写成新的成功时间。")
+        else:
+            notes.append("离线模式，H.15 沿用已校验快照，未发起更新。")
         return
-    if not H15_ZIP.exists():
-        if offline or not fetch(H15_URL, H15_ZIP, timeout=120):
+    refreshed = fetch(H15_URL, H15_ZIP, timeout=90, refresh=True)
+    if not refreshed:
+        if have_cache or H15_ZIP.exists():
+            notes.append("H.15 本次更新失败，继续使用已校验缓存。")
+            if H15_ZIP.exists() and not have_cache:
+                pass
+            elif not H15_ZIP.exists():
+                return
+        else:
             notes.append("H.15 XML 未能下载，日度有效利率可能缺失。")
             return
+    if not H15_ZIP.exists():
+        return
     extracted = extract_h15(H15_ZIP)
     for code, series_id in H15_SERIES.items():
         rows = extracted.get(series_id) or []

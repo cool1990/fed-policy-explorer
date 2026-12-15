@@ -59,6 +59,30 @@ def main() -> int:
     early = next(item for item in march if item["end"] == "2020-03-02")
     if early.get("announcement_date") != "2020-03-03" or "March 15" not in (early.get("minutes_note") or ""):
         problems.append("2020-03-02 的公告日或合并纪要说明不正确")
+    fed_path = DATA / "fedfunds.json"
+    if not fed_path.exists():
+        problems.append("缺少官方月均 fedfunds.json")
+    else:
+        fed = json.loads(fed_path.read_text(encoding="utf-8"))
+        if fed.get("frequency") != "monthly" or fed.get("id") != "FEDFUNDS":
+            problems.append("fedfunds.json 不是月度 FEDFUNDS")
+        values = {point[0][:7]: point[1] for point in fed.get("points") or []}
+        official = {"1954-07": 0.80, "2020-03": 0.65, "2022-03": 0.20, "2024-08": 5.33, "2024-09": 5.13, "2024-10": 4.83}
+        for key, expected in official.items():
+            got = values.get(key)
+            if got is None or abs(float(got) - expected) > 1e-9:
+                problems.append(f"FEDFUNDS {key} 为 {got}")
+        if any(point[0][:7] == "2026-12" for point in fed.get("points") or []):
+            problems.append("未结束的 2026-12 不应有临时月均")
+    december = by_id.get("2021-12-15")
+    if not december or december.get("decision") != "hold" or december.get("delta_bp") != 0:
+        problems.append(f"2021-12-15 维持识别不正确: {None if not december else december.get('decision')}")
+    notation = by_id.get("2025-08-22")
+    if notation and notation.get("kind") != "notation":
+        problems.append("2025-08-22 仍被当成例会")
+    september = by_id.get("2023-09-20")
+    if september and september.get("summary_status") == "complete":
+        problems.append("2023-09-20 的声明摘录被计成完整总结")
     if problems:
         print("\n".join(problems))
         return 1

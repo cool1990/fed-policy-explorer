@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Meeting } from "../types";
-import { decisionLabel, formatBp, kindLabel } from "../lib/format";
+import { decisionText, formatLevel, kindLabel, summaryStatusLabel } from "../lib/format";
 
 interface Props {
   meetings: Meeting[];
@@ -13,6 +13,7 @@ interface Props {
 export function MeetingList(props: Props) {
   const [year, setYear] = useState("all");
   const [decision, setDecision] = useState("all");
+  const [material, setMaterial] = useState("all");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(true);
   const years = useMemo(() => Array.from(new Set(props.meetings.map((item) => item.year))).sort((a, b) => b - a), [props.meetings]);
@@ -20,9 +21,14 @@ export function MeetingList(props: Props) {
     if (meeting.end < props.from || meeting.start > props.to) return false;
     if (year !== "all" && String(meeting.year) !== year) return false;
     if (decision === "unscheduled" && meeting.kind !== "unscheduled") return false;
+    if (decision === "notation" && meeting.kind !== "notation") return false;
     if (decision === "unverified" && meeting.decision_status !== "unverified") return false;
     if (["hike", "cut", "hold"].includes(decision) && meeting.decision !== decision) return false;
-    if (query && !`${meeting.start} ${meeting.end} ${meeting.title}`.includes(query)) return false;
+    if (material === "complete" && meeting.summary_status !== "complete") return false;
+    if (material === "minutes" && !meeting.has_minutes_text && !meeting.minutes_note) return false;
+    if (material === "link" && meeting.summary_status !== "link_only") return false;
+    if (material === "excerpt" && meeting.summary_status !== "excerpt") return false;
+    if (query && !`${meeting.start} ${meeting.end} ${meeting.title}`.toLowerCase().includes(query.trim().toLowerCase())) return false;
     return true;
   });
   return (
@@ -47,16 +53,29 @@ export function MeetingList(props: Props) {
                 <option value="hold">维持</option>
                 <option value="unverified">未核实</option>
                 <option value="unscheduled">临时会议</option>
+                <option value="notation">记名投票</option>
               </select>
             </label>
-            <label>日期
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="2024-07-31" aria-label="按日期搜索" />
+            <label>资料
+              <select value={material} onChange={(event) => setMaterial(event.target.value)} aria-label="按资料完整度筛选">
+                <option value="all">全部</option>
+                <option value="complete">有完整总结</option>
+                <option value="minutes">有纪要</option>
+                <option value="excerpt">仅声明摘录</option>
+                <option value="link">仅官方链接</option>
+              </select>
             </label>
+            <label>搜索
+              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="日期或标题" aria-label="搜索会议" />
+            </label>
+            {(query || year !== "all" || decision !== "all" || material !== "all") && (
+              <button type="button" onClick={() => { setQuery(""); setYear("all"); setDecision("all"); setMaterial("all"); }}>清除筛选</button>
+            )}
           </div>
           <div className="table-scroll">
             <table>
               <thead>
-                <tr><th>结束日</th><th>类型</th><th>决策</th><th>幅度</th><th>标签</th></tr>
+                <tr><th>结束日</th><th>类型</th><th>决策</th><th>前后目标</th><th>周期</th><th>资料</th></tr>
               </thead>
               <tbody>
                 {rows.map((meeting) => (
@@ -67,9 +86,10 @@ export function MeetingList(props: Props) {
                       </button>
                     </td>
                     <td>{kindLabel(meeting.kind)}</td>
-                    <td>{decisionLabel(meeting.decision, meeting.decision_status)}</td>
-                    <td className="num">{meeting.decision_status === "verified" && meeting.decision !== "cancelled" ? formatBp(meeting.delta_bp) : "—"}</td>
+                    <td>{decisionText(meeting.decision, meeting.delta_bp, meeting.decision_status)}</td>
+                    <td className="num">{formatLevel(meeting.before)} → {formatLevel(meeting.after)}</td>
                     <td>{meeting.cycle_tags.map((tag) => tag.label).join(" ")}</td>
+                    <td>{summaryStatusLabel(meeting.summary_status, meeting.has_summary)}</td>
                   </tr>
                 ))}
               </tbody>

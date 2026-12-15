@@ -13,6 +13,19 @@ export function fromUtcNoon(value: number): string {
   return `${year}-${month}-${day}`;
 }
 
+export function daysBetween(start: string, end: string): number {
+  return Math.round((utcNoon(end) - utcNoon(start)) / 86400000);
+}
+
+export function addMonthsIso(iso: string, delta: number): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  const index = year * 12 + (month - 1) + delta;
+  const nextYear = Math.floor(index / 12);
+  const nextMonth = index % 12;
+  const last = new Date(Date.UTC(nextYear, nextMonth + 1, 0)).getUTCDate();
+  return fromUtcNoon(Date.UTC(nextYear, nextMonth, Math.min(day, last), 12));
+}
+
 export function addYears(iso: string, years: number): string {
   const [year, month, day] = iso.split("-").map(Number);
   const date = new Date(Date.UTC(year + years, month - 1, day));

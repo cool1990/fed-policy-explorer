@@ -1,4 +1,7 @@
 export type EventMode = "turns" | "actions" | "meetings" | "off";
+export type RateFreq = "monthly" | "daily";
+export type DocTab = "summary" | "statement" | "minutes" | "other";
+export type MetricAxis = "sub" | "main" | "right";
 
 export interface SeriesMeta {
   id: string;
@@ -13,6 +16,11 @@ export interface SeriesMeta {
   observation_end: string | null;
   observations: number;
   revision_note: string;
+  status?: string;
+  last_attempt_at?: string | null;
+  last_success_at?: string | null;
+  last_change_at?: string | null;
+  status_note?: string;
 }
 
 export interface Meta {
@@ -30,6 +38,10 @@ export interface Meta {
     statement_text: number;
     minutes_text: number;
     summaries: number;
+    summary_complete?: number;
+    summary_partial?: number;
+    summary_excerpt?: number;
+    summary_source_pending?: number;
     dff_start: string;
     dff_end: string;
     missing_years: number[];
@@ -100,6 +112,8 @@ export interface Meeting {
   has_summary: boolean;
   has_statement_text: boolean;
   has_minutes_text: boolean;
+  summary_status?: string;
+  summary_label?: string;
   documents: MeetingDoc[];
 }
 
@@ -115,6 +129,8 @@ export interface IndicatorConfig {
   seasonal: string;
   description: string;
   zeroLine?: boolean;
+  available?: boolean;
+  unavailable_reason?: string;
 }
 
 export interface IndicatorSeries extends IndicatorConfig {
@@ -174,6 +190,20 @@ export interface Bundle {
   catalog: IndicatorConfig[];
 }
 
+export interface FedFundsFile {
+  id: string;
+  frequency: string;
+  unit: string;
+  source?: string;
+  source_url?: string;
+  observation_start: string | null;
+  observation_end: string | null;
+  pending_month?: string | null;
+  status?: string;
+  note?: string;
+  points: [string, number | null][];
+}
+
 export interface ViewState {
   from: string;
   to: string;
@@ -183,4 +213,7 @@ export interface ViewState {
   collapsed: string[];
   meeting: string | null;
   event: string | null;
+  rateFreq: RateFreq;
+  tab: DocTab;
+  chairs: boolean;
 }

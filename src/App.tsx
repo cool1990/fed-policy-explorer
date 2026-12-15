@@ -1,35 +1,63 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { MeetingDrawer } from "./components/MeetingDrawer";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ECharts } from "echarts";
+import { MeetingDrawer, type MacroRow } from "./components/MeetingDrawer";
 import { MeetingList } from "./components/MeetingList";
 import { RateChart, type PlotPoint } from "./components/RateChart";
-import { decisionLabel, formatBp, formatLevel, formatNumber, kindLabel } from "./lib/format";
+import { decisionText, formatLevel, formatNumber, kindLabel } from "./lib/format";
 import { loadJson } from "./lib/load";
 import { addYears } from "./lib/time";
-import { buildSearch, parseView } from "./lib/urlState";
+import { buildSearch, formatMetricToken, parseMetricToken, parseView } from "./lib/urlState";
+import { indexPoints, monthReading, onOrBefore } from "./lib/lookup";
+import { buildCycles, cycleWindow } from "./lib/cycles";
+import { measureSpan } from "./lib/measure";
+import { allowedTransforms, levelChange, percentChange, trailingMean, transformLabel } from "./lib/transforms";
+import { meetingMarkdown, observationsInWindow, toCsv } from "./lib/exportData";
+import { PRESET_TEMPLATES, applyTemplate, loadTemplates, saveTemplates, type ResearchTemplate } from "./lib/templates";
 import type {
   Bundle,
+  DocTab,
   EventMode,
+  FedFundsFile,
   IndicatorSeries,
   Meeting,
   MeetingDocument,
+  MetricAxis,
   PolicyEvent,
+  RateFreq,
   ViewState,
 } from "./types";
 
 const DEFAULT_LAYERS = ["effr", "target", "band", "recession"];
 const DEFAULT_METRICS = ["pce_core_yoy", "unrate", "payems_diff"];
+const LAYER_IDS = ["effr", "target", "band", "mid", "recession"];
+const MACRO_IDS = ["pce_core_yoy", "unrate", "payems_diff", "payems_ma3", "t10y2y"];
 
 export function App() {
   const [bundle, setBundle] = useState<Bundle | null>(null);
+  const [fed, setFed] = useState<FedFundsFile | null>(null);
+  const [fedError, setFedError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<ViewState | null>(null);
   const [series, setSeries] = useState<Record<string, IndicatorSeries | { error: string }>>({});
+  const [raw, setRaw] = useState<Record<string, [string, number | null][]>>({});
   const [doc, setDoc] = useState<MeetingDocument | null>(null);
   const [docState, setDocState] = useState<"idle" | "loading" | "error" | "ready">("idle");
   const [copied, setCopied] = useState(false);
   const [cluster, setCluster] = useState<PlotPoint[] | null>(null);
   const [docTry, setDocTry] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [measuring, setMeasuring] = useState(false);
+  const [measureEnds, setMeasureEnds] = useState<string[]>([]);
+  const [templates, setTemplates] = useState<ResearchTemplate[]>([]);
+  const [templateName, setTemplateName] = useState("");
+  const [highlight, setHighlight] = useState<{ doc: string; paragraph: number | null; quote: string } | null>(null);
+  const [cycleId, setCycleId] = useState<string | null>(null);
+  const [chart, setChart] = useState<ECharts | null>(null);
+  const fallbackRef = useRef<ViewState | null>(null);
+  const dragRef = useRef({ active: false, timer: 0 });
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -46,21 +74,25 @@ export function App() {
         loadJson<Bundle["chairs"]>(`${base}data/chairs.json`),
         loadJson<Bundle["catalog"]>(`${base}data/indicators.json`),
       ]);
-      const next: Bundle = {
-        meta, dff: dff.points, target, events, meetings, recessions, chairs, catalog,
-      };
+      const next: Bundle = { meta, dff: dff.points, target, events, meetings, recessions, chairs, catalog };
       setBundle(next);
+      const domain = domainOf(next, null);
       const fallback: ViewState = {
-        from: meta.coverage.dff_start,
-        to: meta.coverage.dff_end,
+        from: domain.from,
+        to: domain.to,
         events: "turns",
         layers: DEFAULT_LAYERS,
         metrics: DEFAULT_METRICS.filter((id) => catalog.some((item) => item.id === id)),
         collapsed: [],
         meeting: null,
         event: null,
+        rateFreq: "monthly",
+        tab: "summary",
+        chairs: true,
       };
-      setView(parseView(window.location.search, fallback));
+      fallbackRef.current = fallback;
+      setView(sanitize(parseView(window.location.search, fallback), catalog));
+      void loadFed(base, setFed, setFedError);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "数据读取失败");
     } finally {
@@ -68,33 +100,38 @@ export function App() {
     }
   }, []);
 
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { setTemplates(loadTemplates()); }, []);
 
   useEffect(() => {
     const onPop = () => {
-      if (!bundle || !view) return;
-      const fallback: ViewState = { ...view, from: bundle.meta.coverage.dff_start, to: bundle.meta.coverage.dff_end };
-      setView(parseView(window.location.search, fallback));
+      if (!bundle || !fallbackRef.current) return;
+      setView(sanitize(parseView(window.location.search, fallbackRef.current), bundle.catalog));
+      setHighlight(null);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [bundle, view]);
+  }, [bundle]);
+
+  const wantedIds = useMemo(() => {
+    const ids = new Set<string>(MACRO_IDS);
+    for (const token of view?.metrics || []) ids.add(parseMetricToken(token).id);
+    return [...ids];
+  }, [view?.metrics]);
 
   useEffect(() => {
-    if (!bundle || !view) return;
-    const missing = view.metrics.filter((id) => !series[id]);
+    if (!bundle) return;
+    const missing = wantedIds.filter((id) => !series[id]);
     if (!missing.length) return;
     const base = import.meta.env.BASE_URL;
     for (const id of missing) {
       const config = bundle.catalog.find((item) => item.id === id);
-      if (!config) continue;
+      if (!config || config.available === false) continue;
       loadJson<IndicatorSeries>(`${base}data/indicators/${id}.json`)
         .then((payload) => setSeries((current) => ({ ...current, [id]: { ...config, ...payload } })))
         .catch(() => setSeries((current) => ({ ...current, [id]: { error: "加载失败" } })));
     }
-  }, [bundle, view, series]);
+  }, [bundle, wantedIds, series]);
 
   const commit = useCallback((next: ViewState, mode: "push" | "replace" = "push") => {
     const url = `${window.location.pathname}?${buildSearch(next)}`;
@@ -102,6 +139,45 @@ export function App() {
     else window.history.replaceState(null, "", url);
     setView(next);
   }, []);
+
+  const onRange = useCallback((from: string, to: string) => {
+    setView((current) => {
+      if (!current) return current;
+      const next = { ...current, from, to };
+      const mode = dragRef.current.active ? "replace" : "push";
+      dragRef.current.active = true;
+      window.clearTimeout(dragRef.current.timer);
+      dragRef.current.timer = window.setTimeout(() => { dragRef.current.active = false; }, 500);
+      const url = `${window.location.pathname}?${buildSearch(next)}`;
+      if (mode === "push") window.history.pushState(null, "", url);
+      else window.history.replaceState(null, "", url);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+      if (event.key !== "Escape" || typing) return;
+      if (cluster) {
+        setCluster(null);
+        return;
+      }
+      if (view?.meeting || view?.event) {
+        commit({ ...view, meeting: null, event: null });
+        return;
+      }
+      if (measuring || measureEnds.length) {
+        setMeasuring(false);
+        setMeasureEnds([]);
+        return;
+      }
+      if (fullscreen) setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cluster, view, measuring, measureEnds.length, fullscreen, commit]);
 
   const meetingById = useMemo(() => {
     const map = new Map<string, Meeting>();
@@ -116,23 +192,28 @@ export function App() {
       return;
     }
     let cancelled = false;
+    setDoc(null);
     setDocState("loading");
-    loadJson<MeetingDocument>(`${import.meta.env.BASE_URL}data/docs/${view.meeting}.json`)
+    setHighlight(null);
+    const meetingId = view.meeting;
+    loadJson<MeetingDocument>(`${import.meta.env.BASE_URL}data/docs/${meetingId}.json`)
       .then((payload) => {
-        if (!cancelled) {
-          setDoc(payload);
-          setDocState("ready");
-        }
+        if (cancelled) return;
+        setDoc(payload);
+        setDocState("ready");
       })
-      .catch(() => {
-        if (!cancelled) {
-          setDoc({ id: view.meeting || "", summary: null, texts: {} });
+      .catch((reason) => {
+        if (cancelled) return;
+        const message = reason instanceof Error ? reason.message : "";
+        if (message.includes("404")) {
+          setDoc({ id: meetingId, summary: null, texts: {} });
           setDocState("ready");
+        } else {
+          setDoc(null);
+          setDocState("error");
         }
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [view?.meeting, docTry]);
 
   const openMeeting = (id: string) => {
@@ -143,70 +224,144 @@ export function App() {
   if (loading) return <p className="status">正在读取本地数据…</p>;
   if (error || !bundle || !view) {
     return (
-      <p className="status">
-        主图数据加载失败。{error}
-        <button type="button" onClick={() => void reload()}>重试</button>
-      </p>
+      <p className="status">主图数据加载失败。{error}<button type="button" onClick={() => void reload()}>重试</button></p>
     );
   }
 
-  const fullFrom = bundle.meta.coverage.dff_start;
-  const fullTo = bundle.meta.coverage.dff_end;
-  const indicators = view.metrics
-    .map((id) => series[id])
-    .filter((item): item is IndicatorSeries => Boolean(item) && !("error" in item));
-  const failed = view.metrics.filter((id) => series[id] && "error" in series[id]);
+  const domain = domainOf(bundle, fed);
+  const monthlyReady = Boolean(fed && fed.points.some((point) => point[1] !== null));
+  const showMonthly = view.rateFreq === "monthly" && monthlyReady;
+  const effr = showMonthly && fed ? fed.points : bundle.dff;
+  const monthlyEnd = fed?.observation_end ? fed.observation_end.slice(0, 7) : null;
+  const indicators = view.metrics.flatMap((token) => {
+    const ref = parseMetricToken(token);
+    const item = series[ref.id];
+    if (!item || "error" in item) return [];
+    const transform = ref.transform || item.transform;
+    return [{ ...item, axis: ref.axis, points: applyTransform(item, transform, raw), unitLabel: transform === "bp" ? "bp" : item.unit }];
+  });
+  const failed = view.metrics.filter((token) => {
+    const item = series[parseMetricToken(token).id];
+    return item && "error" in item;
+  });
   const selectedMeeting = view.meeting ? meetingById.get(view.meeting) || null : null;
   const selectedEvent = view.event ? bundle.events.find((item) => item.id === view.event) || null : null;
   const selectedDate = selectedMeeting?.end || selectedEvent?.date || null;
   const plot = plotPoints(bundle.events, bundle.meetings, view.events);
-  const visibleMeetings = bundle.meetings.filter((meeting) => meeting.end >= view.from && meeting.end <= view.to);
+  const visibleMeetings = bundle.meetings.filter((meeting) => meeting.end >= view.from && meeting.start <= view.to && meeting.kind !== "cancelled");
+  const meetingIndex = visibleMeetings.findIndex((meeting) => meeting.id === view.meeting);
+  const cycles = buildCycles(bundle.events);
+  const activeCycle = cycles.find((cycle) => cycle.id === cycleId) || null;
+  const fedIndex = indexPoints(fed?.points || []);
+  const measure = measureEnds.length === 2
+    ? measureSpan(bundle.events, measureEnds[0], measureEnds[1], showMonthly ? fedIndex : indexPoints(bundle.dff), showMonthly ? "monthly" : "daily", bundle.dff)
+    : null;
+  const macro = selectedMeeting ? macroRows(selectedMeeting, bundle.meetings, series) : [];
+  const linkedMinutes = selectedMeeting?.minutes_note
+    ? bundle.meetings.find((item) => item.id !== selectedMeeting.id && selectedMeeting.minutes_note?.includes(String(Number(item.end.slice(8, 10)))) && item.end.slice(0, 7) === selectedMeeting.end.slice(0, 7) && item.has_minutes_text)?.id || null
+    : null;
 
-  const shiftMeeting = (step: number) => {
-    const list = visibleMeetings.length ? visibleMeetings : bundle.meetings;
-    const current = view.meeting;
-    const index = Math.max(0, list.findIndex((meeting) => meeting.id === current));
-    const next = list[Math.min(list.length - 1, Math.max(0, index + step))];
-    if (next) void openMeeting(next.id);
-  };
+  const setFreq = (rateFreq: RateFreq) => commit({ ...view, rateFreq });
+  const restore = () => commit({
+    ...view,
+    rateFreq: "monthly",
+    layers: DEFAULT_LAYERS,
+    metrics: DEFAULT_METRICS.filter((id) => bundle.catalog.some((item) => item.id === id)),
+    collapsed: [],
+    meeting: null,
+    event: null,
+    tab: "summary",
+    chairs: true,
+  });
+  const resetCycle = () => setCycleId(null);
 
   return (
-    <div className={view.meeting || view.event ? "app with-drawer" : "app"}>
+    <div className={`${view.meeting || view.event ? "app with-drawer" : "app"}${fullscreen ? " is-fullscreen" : ""}${toolsOpen ? " tools-open" : ""}`}>
       <header className="top">
         <div>
           <h1>Fed Policy Explorer</h1>
-          <p>美联储政策研究 · 有效利率截至 {bundle.meta.as_of} · 数据生成 {bundle.meta.generated_at.slice(0, 10)}</p>
+          <p>有效利率日度截至 {bundle.meta.as_of} · 月均截至 {monthlyEnd || "暂无"}</p>
         </div>
         <div className="top-actions">
-          <a href="#method">口径说明</a>
-          <button type="button" onClick={() => void copyLink(view, setCopied)} data-testid="copy-link">
-            {copied ? "已复制" : "复制当前视图"}
-          </button>
+          <DataStatus meta={bundle.meta} />
+          <a href="#method">方法与口径</a>
+          <button type="button" onClick={() => void copyLink(view, setCopied)} data-testid="copy-link">{copied ? "已复制" : "分享"}</button>
         </div>
       </header>
+      {!monthlyReady && (
+        <p className="status" data-testid="fed-fallback">
+          月均暂不可用，当前显示日度。{fedError || ""}
+          <button type="button" onClick={() => void loadFed(import.meta.env.BASE_URL, setFed, setFedError)}>重试</button>
+        </p>
+      )}
       <section className="stats" data-testid="stats">
-        <Stat label="有效利率" item={bundle.meta.latest.dff} digits={2} unit="%" />
+        <div>
+          <span>{showMonthly ? "最新完整月均" : "最新日度有效利率"}</span>
+          <strong>{headlineRate(showMonthly, fed, bundle)}</strong>
+          <small>{showMonthly ? fed?.observation_end : bundle.meta.latest.dff?.date}</small>
+        </div>
         <StatRange lower={bundle.meta.latest.target_lower} upper={bundle.meta.latest.target_upper} />
         <Stat label="核心 PCE 同比" item={bundle.meta.latest.pce_core_yoy} digits={2} unit="%" />
         <Stat label="失业率" item={bundle.meta.latest.unrate} digits={1} unit="%" />
         <Stat label="新增非农" item={bundle.meta.latest.payems_diff} digits={0} unit="千人" />
       </section>
-      <div className="toolbar">
+      {selectedMeeting && (
+        <section className="history-read" data-testid="history-read">
+          <strong>{selectedMeeting.end} 历史读数</strong>
+          <span>月均 {monthText(fedIndex, selectedMeeting.end)} · 全月统计，含会后数据</span>
+          <span>日度 {dailyText(bundle.dff, selectedMeeting.announcement_date || selectedMeeting.end)}</span>
+          <span>{decisionText(selectedMeeting.decision, selectedMeeting.delta_bp, selectedMeeting.decision_status)} · 生效 {selectedMeeting.effective_date || "暂无"}</span>
+        </section>
+      )}
+      <div className="chart-title">
+        <h2>联邦基金有效利率</h2>
+        <div className="group" role="group" aria-label="有效利率频率" onKeyDown={(event) => {
+          if (event.key === "ArrowLeft") setFreq("monthly");
+          if (event.key === "ArrowRight") setFreq("daily");
+        }}>
+          <button type="button" aria-pressed={view.rateFreq === "monthly"} data-testid="freq-monthly" onClick={() => setFreq("monthly")}>月均</button>
+          <button type="button" aria-pressed={view.rateFreq === "daily"} data-testid="freq-daily" onClick={() => setFreq("daily")}>日度</button>
+        </div>
+        <label>历史周期
+          <select aria-label="历史周期" value={cycleId || ""} onChange={(event) => {
+            const cycle = cycles.find((item) => item.id === event.target.value);
+            if (!cycle) {
+              setCycleId(null);
+              return;
+            }
+            setCycleId(cycle.id);
+            const nextWindow = cycleWindow(cycle, domain.from, domain.to);
+            commit({ ...view, ...nextWindow });
+          }}>
+            <option value="">选择</option>
+            {cycles.slice(-12).map((cycle) => (
+              <option key={cycle.id} value={cycle.id}>
+                {cycle.start.slice(0, 4)} {cycle.direction === "hike" ? "加息" : "降息"} {cycle.start} 至 {cycle.end}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="mobile-only" onClick={() => setToolsOpen((value) => !value)}>{toolsOpen ? "收起菜单" : "更多"}</button>
+        <button type="button" onClick={() => setFullscreen((value) => !value)}>{fullscreen ? "退出全屏" : "全屏"}</button>
+      </div>
+      {activeCycle && (
+        <p className="cycle-line" data-testid="cycle-stats">
+          {activeCycle.direction === "hike" ? "加息" : "降息"} {activeCycle.count} 次
+          {activeCycle.totalBp === null ? ` · ${activeCycle.gapNote}` : ` · 累计 ${activeCycle.totalBp} bp`}
+          {activeCycle.daysToReverse !== null ? ` · 至反向首次 ${activeCycle.daysToReverse} 天` : " · 尚未反向，末次未确认"}
+          <span> 整轮统计不随窗口改变。</span>
+        </p>
+      )}
+      <div className="toolbar secondary-tools">
         <div className="group" role="group" aria-label="时间范围">
           {[1, 3, 5, 10, 20].map((years) => (
-            <button key={years} type="button" onClick={() => commit({ ...view, from: addYears(fullTo, -years), to: fullTo })}>
-              近 {years} 年
-            </button>
+            <button key={years} type="button" onClick={() => commit({ ...view, from: addYears(domain.to, -years), to: domain.to })}>近 {years} 年</button>
           ))}
-          <button type="button" onClick={() => commit({ ...view, from: fullFrom, to: fullTo })}>全部</button>
+          <button type="button" onClick={() => commit({ ...view, from: domain.from, to: domain.to })}>全部</button>
         </div>
-        <label>自
-          <input data-testid="range-from" type="date" value={view.from} min={fullFrom} max={view.to} onChange={(event) => commit({ ...view, from: event.target.value })} />
-        </label>
-        <label>至
-          <input data-testid="range-to" type="date" value={view.to} min={view.from} max={fullTo} onChange={(event) => commit({ ...view, to: event.target.value })} />
-        </label>
-        <button type="button" onClick={() => commit({ ...view, from: fullFrom, to: fullTo })}>重置</button>
+        <label>自<input data-testid="range-from" type="date" value={view.from} min={domain.from} max={view.to} onChange={(event) => commit({ ...view, from: event.target.value })} /></label>
+        <label>至<input data-testid="range-to" type="date" value={view.to} min={view.from} max={domain.to} onChange={(event) => commit({ ...view, to: event.target.value })} /></label>
+        <button type="button" onClick={() => { resetCycle(); restore(); }}>恢复默认</button>
         <div className="group" role="group" aria-label="事件层">
           {([
             ["turns", "仅拐点"],
@@ -214,9 +369,7 @@ export function App() {
             ["meetings", "全部会议"],
             ["off", "隐藏"],
           ] as Array<[EventMode, string]>).map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={view.events === id} data-testid={`mode-${id}`} onClick={() => commit({ ...view, events: id })}>
-              {label}
-            </button>
+            <button key={id} type="button" aria-pressed={view.events === id} data-testid={`mode-${id}`} onClick={() => commit({ ...view, events: id })}>{label}</button>
           ))}
         </div>
         <div className="group" role="group" aria-label="图层">
@@ -227,131 +380,320 @@ export function App() {
             ["mid", "中点"],
             ["recession", "衰退"],
           ].map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={view.layers.includes(id)} onClick={() => commit({ ...view, layers: toggle(view.layers, id) })}>
-              {label}
-            </button>
+            <button key={id} type="button" aria-pressed={view.layers.includes(id)} onClick={() => commit({ ...view, layers: toggle(view.layers, id) })}>{label}</button>
           ))}
+          <button type="button" aria-pressed={view.chairs} onClick={() => commit({ ...view, chairs: !view.chairs })}>主席</button>
         </div>
+        <button type="button" aria-pressed={measuring} onClick={() => { setMeasuring((value) => !value); setMeasureEnds([]); }}>测量</button>
+        <button type="button" onClick={() => downloadPng(chart, view, monthlyEnd, bundle.meta.as_of)}>导出 PNG</button>
+        <button type="button" onClick={() => downloadText("view.csv", csvFor(view, effr, showMonthly, indicators))}>导出 CSV</button>
+        <button type="button" onClick={() => selectedMeeting && downloadText(`${selectedMeeting.id}.md`, meetingMarkdown(selectedMeeting, doc))}>导出总结</button>
       </div>
       <div className="metric-bar">
-        {view.metrics.map((id, index) => {
-          const name = bundle.catalog.find((item) => item.id === id)?.name || id;
+        {view.metrics.map((token, index) => {
+          const ref = parseMetricToken(token);
+          const config = bundle.catalog.find((item) => item.id === ref.id);
+          const name = config?.name || ref.id;
           return (
-            <span key={id} className="chip">
+            <span key={token} className="chip">
               <button type="button" onClick={() => moveMetric(view, index, -1, commit)} aria-label={`上移${name}`}>↑</button>
               <button type="button" onClick={() => moveMetric(view, index, 1, commit)} aria-label={`下移${name}`}>↓</button>
               {name}
-              <button type="button" onClick={() => commit({ ...view, metrics: view.metrics.filter((item) => item !== id) })} aria-label={`移除${name}`}>移除</button>
+              <select aria-label={`${name}位置`} value={ref.axis} onChange={(event) => placeMetric(view, index, event.target.value as MetricAxis, bundle, commit, setNotice)}>
+                <option value="sub">副图</option>
+                <option value="main">主图同轴</option>
+                <option value="right">主图右轴</option>
+              </select>
+              <select aria-label={`${name}变换`} value={ref.transform || config?.transform || "level"} onChange={(event) => {
+                const transform = event.target.value;
+                const next = [...view.metrics];
+                next[index] = formatMetricToken(ref.id, ref.axis, transform === config?.transform ? "" : transform);
+                commit({ ...view, metrics: next });
+                if (config && ["yoy", "mom", "ann3", "ann6", "diff", "diff_ma3", "level"].includes(transform)) {
+                  void ensureRaw(config.series, raw, setRaw);
+                }
+              }}>
+                {allowedTransforms(config?.series || "", config?.transform || "level").map((id) => (
+                  <option key={id} value={id}>{transformLabel(id)}</option>
+                ))}
+              </select>
+              <button type="button" onClick={() => commit({ ...view, metrics: view.metrics.filter((item) => item !== token) })} aria-label={`移除${name}`}>移除</button>
             </span>
           );
         })}
-        <label>添加指标
-          <select
-            value=""
-            aria-label="添加指标"
-            onChange={(event) => {
-              const id = event.target.value;
-              if (id && !view.metrics.includes(id)) commit({ ...view, metrics: [...view.metrics, id] });
-            }}
-          >
-            <option value="">选择</option>
-            {bundle.catalog.filter((item) => !view.metrics.includes(item.id)).map((item) => (
-              <option key={item.id} value={item.id}>{item.name}</option>
-            ))}
-          </select>
-        </label>
+        <AddMetric view={view} bundle={bundle} commit={commit} setNotice={setNotice} />
       </div>
-      {failed.map((id) => (
-        <p key={id} className="status">
-          {bundle.catalog.find((item) => item.id === id)?.name} 加载失败，主图仍可使用。
-          <button type="button" onClick={() => setSeries((current) => {
-            const next = { ...current };
-            delete next[id];
-            return next;
-          })}>重试</button>
+      {notice && <p className="status">{notice}</p>}
+      {measure && (
+        <p className="cycle-line" data-testid="measure">
+          当前选区 {measure.from} 至 {measure.to} · {measure.days} 天 · 加息 {measure.hikes} 次 · 降息 {measure.cuts} 次
+          {measure.totalBp === null ? ` · ${measure.gapNote}` : ` · 累计 ${measure.totalBp} bp`}
+          · {measure.rateNote}
+          <button type="button" onClick={() => setMeasureEnds([])}>清除测量</button>
+        </p>
+      )}
+      {failed.map((token) => (
+        <p key={token} className="status">
+          {bundle.catalog.find((item) => item.id === parseMetricToken(token).id)?.name} 加载失败，主图仍可使用。
+          <button type="button" onClick={() => setSeries((current) => { const next = { ...current }; delete next[parseMetricToken(token).id]; return next; })}>重试</button>
         </p>
       ))}
       <RateChart
-        dff={bundle.dff}
+        effr={effr}
+        daily={bundle.dff}
+        rateFreq={showMonthly ? "monthly" : "daily"}
+        monthlyEnd={monthlyEnd}
         target={bundle.target}
         recessions={bundle.recessions}
         chairs={bundle.chairs}
+        showChairs={view.chairs}
         events={plot}
         indicators={indicators}
         collapsed={view.collapsed}
         from={view.from}
         to={view.to}
-        fullFrom={fullFrom}
-        fullTo={fullTo}
+        fullFrom={domain.from}
+        fullTo={domain.to}
         layers={view.layers}
         selectedDate={selectedDate}
-        onRange={(from, to) => commit({ ...view, from, to })}
+        measuring={measuring}
+        onRange={onRange}
         onPick={(point) => {
-          if (point.meetingId) void openMeeting(point.meetingId);
+          setCluster(null);
+          if (!point.id) commit({ ...view, meeting: null, event: null });
+          else if (point.meetingId) openMeeting(point.meetingId);
           else commit({ ...view, meeting: null, event: point.eventId });
         }}
         onCluster={setCluster}
         onToggleCollapse={(id) => commit({ ...view, collapsed: toggle(view.collapsed, id) })}
+        onMeasurePoint={(date) => setMeasureEnds((current) => current.length >= 2 ? [date] : [...current, date])}
+        onChart={setChart}
       />
+      <TemplateBar templates={templates} name={templateName} setName={setTemplateName} onApply={(template) => {
+        const missing = template.metrics.map((token) => parseMetricToken(token).id).filter((id) => !bundle.catalog.some((item) => item.id === id && item.available !== false));
+        if (missing.length) setNotice(`模板里这些指标没有接入：${missing.join("、")}`);
+        commit(applyTemplate(view, template));
+      }} onSave={() => {
+        const name = templateName.trim();
+        if (!name) return;
+        const next = templates.filter((item) => item.name !== name).concat([{ name, rateFreq: view.rateFreq, layers: view.layers, metrics: view.metrics, chairs: view.chairs }]);
+        setTemplates(next);
+        saveTemplates(next);
+        setTemplateName("");
+      }} onDelete={(name) => {
+        const next = templates.filter((item) => item.name !== name);
+        setTemplates(next);
+        saveTemplates(next);
+      }} />
       {cluster && (
         <div className="cluster-pop" role="dialog" aria-label="重叠事件">
           <p>同一位置有 {cluster.length} 个事件</p>
           {cluster.map((item) => (
             <button key={item.id} type="button" onClick={() => {
               setCluster(null);
-              if (item.meetingId) void openMeeting(item.meetingId);
+              if (item.meetingId) openMeeting(item.meetingId);
               else commit({ ...view, meeting: null, event: item.eventId });
             }}>{item.date} {item.title}</button>
           ))}
           <button type="button" onClick={() => setCluster(null)}>关闭</button>
         </div>
       )}
-      <MeetingList meetings={bundle.meetings} from={view.from} to={view.to} selected={view.meeting} onOpen={(id) => void openMeeting(id)} />
-      <section id="method" className="method">
-        <h2>方法与口径</h2>
-        <p>{bundle.meta.method}</p>
-        <p>有效利率是市场利率，来自理事会 H.15 营业日序列 RIFSPFF_N.B，也就是 FRED DFF 的官方来源。本次没有使用 FRED 网站 CSV，因为构建时该站没有返回数据。非交易日留空，不前填。</p>
-        <p>目标利率 1982-09-27 至 2008-12-15 用 DFEDTAR。1994-02-04 以前为历史重建，图中用虚线。2008-12-16 起用目标区间上下限。区间中点只是可选参考，不当作官方降息幅度。</p>
-        <p>连续同向的已核实动作为一轮，中间的维持不切断。第一次反向动作把上一轮最后一个同向动作标为末次，并开启新一轮。样本末尾还没有反向动作时只标最近一次。序列开头方向未知的动作标为首个可见动作。</p>
-        <p>会议 {bundle.meta.coverage.meeting_count} 场，调息匹配 {bundle.meta.coverage.matched_actions}，未匹配会议的动作 {bundle.meta.coverage.unmatched_actions}，声明全文 {bundle.meta.coverage.statement_text}，纪要全文 {bundle.meta.coverage.minutes_text}，中文总结 {bundle.meta.coverage.summaries}。</p>
-        {bundle.meta.notes.map((note) => <p key={note}>{note}</p>)}
-        <p>主席任期取自<a href="https://www.federalreserve.gov/aboutthefed/bios/board/boardmembership.htm">理事会成员表</a>，空档不填补。同日交接的那一天画给继任者，悬停仍显示官方起止日。</p>
-      </section>
+      {!fullscreen && <MeetingList meetings={bundle.meetings} from={view.from} to={view.to} selected={view.meeting} onOpen={openMeeting} />}
+      {!fullscreen && (
+        <section id="method" className="method">
+          <h2>方法与口径</h2>
+          <p>{bundle.meta.method}</p>
+          <p>月均来自 FRED FEDFUNDS，是美联储 H.15 对当月每个日历日的平均值，单位直接是百分比。日度来自理事会 H.15 营业日序列 RIFSPFF_N.B。页面不会把营业日序列按月平均后叫成 FEDFUNDS。</p>
+          <p>目标利率 1982-09-27 至 2008-12-15 用 DFEDTAR。1994-02-04 以前为历史重建。2008-12-16 起用目标区间上下限。拐点按政策事件表计算，不按月均折线的峰谷识别。</p>
+          <p>会议 {bundle.meta.coverage.meeting_count} 场。完整中文总结 {bundle.meta.coverage.summary_complete ?? bundle.meta.coverage.summaries}，声明摘录 {bundle.meta.coverage.summary_excerpt ?? "—"}，不把摘录算进总结。声明全文 {bundle.meta.coverage.statement_text}，纪要或历史记录全文 {bundle.meta.coverage.minutes_text}。</p>
+          {bundle.meta.notes.map((note) => <p key={note}>{note}</p>)}
+        </section>
+      )}
       {(selectedMeeting || selectedEvent) && (
         <MeetingDrawer
           meeting={selectedMeeting}
           event={selectedEvent}
           document={doc}
           docState={docState}
+          tab={view.tab}
+          onTab={(tab: DocTab) => commit({ ...view, tab })}
+          highlight={highlight}
+          onHighlight={(docName, paragraph, quote) => {
+            const tab: DocTab = docName === "minutes" ? "minutes" : "statement";
+            setHighlight({ doc: docName, paragraph, quote });
+            commit({ ...view, tab }, "replace");
+          }}
+          onBackToSummary={() => commit({ ...view, tab: "summary" })}
+          macro={macro}
+          canPrev={meetingIndex > 0}
+          canNext={meetingIndex >= 0 && meetingIndex < visibleMeetings.length - 1}
           onClose={() => commit({ ...view, meeting: null, event: null })}
-          onPrev={() => shiftMeeting(-1)}
-          onNext={() => shiftMeeting(1)}
+          onPrev={() => shiftMeeting(visibleMeetings, view.meeting, -1, openMeeting)}
+          onNext={() => shiftMeeting(visibleMeetings, view.meeting, 1, openMeeting)}
           onRetry={() => setDocTry((value) => value + 1)}
+          onOpenMeeting={openMeeting}
+          linkedMinutesId={linkedMinutes}
         />
       )}
     </div>
   );
 }
 
-function Stat({ label, item, digits, unit }: { label: string; item: { date: string; value: number } | null; digits: number; unit: string }) {
+function DataStatus({ meta }: { meta: Bundle["meta"] }) {
+  const rows = Object.values(meta.series);
   return (
-    <div>
-      <span>{label}</span>
-      <strong>{item ? `${formatNumber(item.value, digits)}${unit}` : "暂无数据"}</strong>
-      <small>{item ? item.date : ""}</small>
+    <details className="data-status">
+      <summary>数据状态{meta.stale ? " · 有异常" : ""}</summary>
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>指标</th><th>状态</th><th>最新观测</th><th>最后成功抓取</th><th>说明</th></tr></thead>
+          <tbody>
+            {rows.map((item) => (
+              <tr key={item.id}>
+                <td><a href={item.source_url} target="_blank" rel="noreferrer">{item.name}</a></td>
+                <td>{item.status || (item.observations ? "使用缓存" : "暂无数据")}</td>
+                <td>{item.observation_end || "—"}</td>
+                <td>{(item.last_success_at || item.fetched_at || "—").slice(0, 19)}</td>
+                <td>{item.status_note || item.revision_note}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+function AddMetric({ view, bundle, commit, setNotice }: { view: ViewState; bundle: Bundle; commit: (view: ViewState) => void; setNotice: (value: string | null) => void }) {
+  const [id, setId] = useState("");
+  const [axis, setAxis] = useState<MetricAxis>("sub");
+  return (
+    <span className="chip">
+      <select aria-label="添加指标" value={id} onChange={(event) => setId(event.target.value)}>
+        <option value="">添加指标</option>
+        {bundle.catalog.filter((item) => !view.metrics.some((token) => parseMetricToken(token).id === item.id)).map((item) => (
+          <option key={item.id} value={item.id} disabled={item.available === false}>
+            {item.name}{item.available === false ? `（已禁用：${item.unavailable_reason || "暂无数据"}）` : ""}
+          </option>
+        ))}
+      </select>
+      <select aria-label="添加位置" value={axis} onChange={(event) => setAxis(event.target.value as MetricAxis)}>
+        <option value="sub">独立副图</option>
+        <option value="main">主图同轴</option>
+        <option value="right">主图右轴</option>
+      </select>
+      <button type="button" onClick={() => {
+        if (!id) return;
+        const config = bundle.catalog.find((item) => item.id === id);
+        if (!config || config.available === false) return;
+        if (!fitsAxis(view, axis, config.unit, bundle)) {
+          setNotice("右轴已经有另一种单位，请改用副图。");
+          return;
+        }
+        setNotice(null);
+        commit({ ...view, metrics: [...view.metrics, formatMetricToken(id, axis, "")] });
+        setId("");
+      }}>添加</button>
+    </span>
+  );
+}
+
+function TemplateBar(props: {
+  templates: ResearchTemplate[];
+  name: string;
+  setName: (value: string) => void;
+  onApply: (template: ResearchTemplate) => void;
+  onSave: () => void;
+  onDelete: (name: string) => void;
+}) {
+  const all = [...PRESET_TEMPLATES, ...props.templates];
+  return (
+    <div className="metric-bar">
+      <span>研究模板</span>
+      {all.map((template) => (
+        <button key={template.name} type="button" onClick={() => props.onApply(template)}>{template.name}</button>
+      ))}
+      {props.templates.map((template) => (
+        <button key={`del-${template.name}`} type="button" onClick={() => props.onDelete(template.name)} aria-label={`删除模板${template.name}`}>删除{template.name}</button>
+      ))}
+      <input aria-label="模板名称" value={props.name} placeholder="命名当前视图" onChange={(event) => props.setName(event.target.value)} />
+      <button type="button" onClick={props.onSave}>保存模板</button>
     </div>
   );
 }
 
-function StatRange({ lower, upper }: { lower: { date: string; value: number } | null; upper: { date: string; value: number } | null }) {
-  const text = lower && upper ? `${formatNumber(lower.value, 2)}%–${formatNumber(upper.value, 2)}%` : "暂无数据";
+function Stat({ label, item, digits, unit }: { label: string; item: { date: string; value: number } | null | undefined; digits: number; unit: string }) {
   return (
     <div>
-      <span>目标区间</span>
-      <strong>{text}</strong>
-      <small>{upper?.date || lower?.date || ""}</small>
+      <span>{label}</span>
+      <strong>{item ? `${formatNumber(item.value, digits)}${unit}` : "暂无数据"}</strong>
+      <small>最新数据 {item ? item.date : ""}</small>
     </div>
   );
+}
+
+function StatRange({ lower, upper }: { lower: { date: string; value: number } | null | undefined; upper: { date: string; value: number } | null | undefined }) {
+  const text = lower && upper ? `${formatNumber(lower.value, 2)}%–${formatNumber(upper.value, 2)}%` : "暂无数据";
+  return <div><span>最新目标区间</span><strong>{text}</strong><small>最新数据 {upper?.date || lower?.date || ""}</small></div>;
+}
+
+function headlineRate(monthly: boolean, fed: FedFundsFile | null, bundle: Bundle): string {
+  if (monthly && fed?.observation_end) {
+    const point = [...fed.points].reverse().find((item) => item[1] !== null);
+    return point ? `${formatNumber(point[1], 2)}%` : "暂无数据";
+  }
+  const item = bundle.meta.latest.dff;
+  return item ? `${formatNumber(item.value, 2)}%` : "暂无数据";
+}
+
+function monthText(index: ReturnType<typeof indexPoints>, iso: string): string {
+  const month = monthReading(index, iso);
+  if (!month || month.value === null) return "暂无官方月均";
+  return `${month.date.slice(0, 7)} ${formatNumber(month.value, 2)}%`;
+}
+
+function dailyText(points: [string, number | null][], iso: string): string {
+  const exact = points.find((point) => point[0] === iso);
+  if (exact && exact[1] !== null) return `${exact[0]} ${formatNumber(exact[1], 2)}%（当日）`;
+  const prior = onOrBefore(points, iso);
+  if (!prior) return `${iso} 无观测`;
+  return `${iso} 无观测，最近营业日 ${prior.date} ${formatNumber(prior.value, 2)}%`;
+}
+
+function domainOf(bundle: Bundle, fed: FedFundsFile | null): { from: string; to: string } {
+  const dates = [
+    bundle.meta.coverage.dff_start,
+    bundle.meta.coverage.dff_end,
+    bundle.target.upper.at(-1)?.[0],
+    bundle.meetings.at(-1)?.end,
+    fed?.observation_end,
+  ].filter((item): item is string => Boolean(item));
+  return { from: bundle.meta.coverage.dff_start, to: dates.reduce((max, item) => item > max ? item : max) };
+}
+
+async function loadFed(
+  base: string,
+  setFed: (value: FedFundsFile | null) => void,
+  setError: (value: string | null) => void,
+) {
+  try {
+    const payload = await loadJson<FedFundsFile>(`${base}data/fedfunds.json`);
+    if (payload.frequency !== "monthly" || payload.id !== "FEDFUNDS") throw new Error("月均文件频率不对");
+    setFed(payload);
+    setError(null);
+  } catch (reason) {
+    setFed(null);
+    setError(reason instanceof Error ? reason.message : "月均读取失败");
+  }
+}
+
+function sanitize(view: ViewState, catalog: Bundle["catalog"]): ViewState {
+  const known = new Set(catalog.map((item) => item.id));
+  return {
+    ...view,
+    layers: view.layers.filter((id) => LAYER_IDS.includes(id)),
+    metrics: view.metrics.filter((token) => known.has(parseMetricToken(token).id)),
+  };
 }
 
 function toggle(list: string[], id: string): string[] {
@@ -365,6 +707,78 @@ function moveMetric(view: ViewState, index: number, step: number, commit: (view:
   const [item] = next.splice(index, 1);
   next.splice(target, 0, item);
   commit({ ...view, metrics: next });
+}
+
+function fitsAxis(view: ViewState, axis: MetricAxis, unit: string, bundle: Bundle): boolean {
+  if (axis !== "right") return true;
+  const existing = view.metrics
+    .map(parseMetricToken)
+    .filter((item) => item.axis === "right")
+    .map((item) => bundle.catalog.find((config) => config.id === item.id)?.unit)
+    .find(Boolean);
+  return !existing || existing === unit;
+}
+
+function placeMetric(view: ViewState, index: number, axis: MetricAxis, bundle: Bundle, commit: (view: ViewState) => void, setNotice: (value: string | null) => void) {
+  const ref = parseMetricToken(view.metrics[index]);
+  const unit = bundle.catalog.find((item) => item.id === ref.id)?.unit || "";
+  if (!fitsAxis({ ...view, metrics: view.metrics.filter((_, item) => item !== index) }, axis, unit, bundle)) {
+    setNotice("右轴已经有另一种单位，请改用副图。");
+    return;
+  }
+  setNotice(null);
+  const next = [...view.metrics];
+  next[index] = formatMetricToken(ref.id, axis, ref.transform);
+  commit({ ...view, metrics: next });
+}
+
+async function ensureRaw(seriesId: string, raw: Record<string, [string, number | null][]>, setRaw: (value: Record<string, [string, number | null][]>) => void) {
+  if (raw[seriesId]) return;
+  try {
+    const payload = await loadJson<{ points: [string, number | null][] }>(`${import.meta.env.BASE_URL}data/raw/${seriesId}.json`);
+    setRaw({ ...raw, [seriesId]: payload.points });
+  } catch {
+    setRaw({ ...raw });
+  }
+}
+
+function applyTransform(item: IndicatorSeries, transform: string, raw: Record<string, [string, number | null][]>): [string, number | null][] {
+  if (!transform || transform === item.transform) return item.points;
+  const source = raw[item.series];
+  if (transform === "yoy" && source) return percentChange(source, 12, false);
+  if (transform === "mom" && source) return percentChange(source, 1, false);
+  if (transform === "ann3" && source) return percentChange(source, 3, true);
+  if (transform === "ann6" && source) return percentChange(source, 6, true);
+  if (transform === "diff" && source) return levelChange(source, 1);
+  if (transform === "diff_ma3" && source) return trailingMean(levelChange(source, 1), 3);
+  if (transform === "level" && source) return source;
+  if (transform === "pp") return levelChange(item.points, 1);
+  if (transform === "bp") return levelChange(item.points, 100);
+  return item.points;
+}
+
+function macroRows(meeting: Meeting, meetings: Meeting[], series: Record<string, IndicatorSeries | { error: string }>): MacroRow[] {
+  const previous = [...meetings].reverse().find((item) => item.end < meeting.end && item.kind !== "cancelled" && item.kind !== "notation");
+  return MACRO_IDS.flatMap((id) => {
+    const item = series[id];
+    if (!item || "error" in item) return [];
+    const current = onOrBefore(item.points, meeting.end);
+    const prior = previous ? onOrBefore(item.points, previous.end) : null;
+    const change = current && prior ? current.value - prior.value : null;
+    return [{
+      name: item.name,
+      current: current ? formatNumber(current.value, item.precision) : "缺失",
+      previous: prior ? formatNumber(prior.value, item.precision) : "缺失",
+      change: change === null ? "缺失" : formatNumber(change, item.precision),
+      period: `${current?.date || "—"} · 历史数据参照 · 最新修订`,
+    }];
+  });
+}
+
+function shiftMeeting(list: Meeting[], current: string | null, step: number, openMeeting: (id: string) => void) {
+  const index = list.findIndex((meeting) => meeting.id === current);
+  const next = list[index + step];
+  if (next) openMeeting(next.id);
 }
 
 async function copyLink(view: ViewState, setCopied: (value: boolean) => void) {
@@ -382,7 +796,7 @@ function plotPoints(events: PolicyEvent[], meetings: Meeting[], mode: EventMode)
       date: meeting.end,
       direction: meeting.decision,
       tags: meeting.cycle_tags.map((tag) => tag.id),
-      tagLabel: meeting.kind === "unscheduled" ? "临" : tagText(meeting.cycle_tags.map((tag) => tag.id)),
+      tagLabel: meeting.kind === "unscheduled" ? "临" : meeting.kind === "notation" ? "记" : tagText(meeting.cycle_tags.map((tag) => tag.id)),
       unscheduled: meeting.kind === "unscheduled",
       id: meeting.id,
       meetingId: meeting.id,
@@ -391,7 +805,9 @@ function plotPoints(events: PolicyEvent[], meetings: Meeting[], mode: EventMode)
       beforeText: formatLevel(meeting.before),
       afterText: formatLevel(meeting.after),
       note: meeting.decision_status === "unverified" ? "未核实" : kindLabel(meeting.kind),
-      title: `${decisionLabel(meeting.decision, meeting.decision_status)} ${formatBp(meeting.delta_bp)}`,
+      title: decisionText(meeting.decision, meeting.delta_bp, meeting.decision_status),
+      announcement: meeting.announcement_date,
+      effective: meeting.effective_date,
     }));
   }
   return events
@@ -409,7 +825,9 @@ function plotPoints(events: PolicyEvent[], meetings: Meeting[], mode: EventMode)
       beforeText: formatLevel(event.before),
       afterText: formatLevel(event.after),
       note: event.note,
-      title: `${decisionLabel(event.direction)} ${formatBp(event.delta_bp)}`,
+      title: decisionText(event.direction, event.delta_bp),
+      announcement: event.announcement_date,
+      effective: event.effective_date,
     }));
 }
 
@@ -422,4 +840,62 @@ function tagText(tags: string[]): string {
   if (tags.includes("latest")) return "近";
   if (tags.includes("first_visible")) return "可见";
   return "";
+}
+
+function csvFor(view: ViewState, effr: [string, number | null][], monthly: boolean, indicators: IndicatorSeries[]): string {
+  const rows = [
+    ...observationsInWindow(effr, view.from, view.to, {
+      seriesId: monthly ? "FEDFUNDS" : "DFF",
+      frequency: monthly ? "monthly" : "business day",
+      unit: "%",
+      source: monthly ? "FRED FEDFUNDS" : "H.15 RIFSPFF_N.B",
+      note: monthly ? "官方月均，不按日复制" : "营业日观测",
+    }),
+    ...indicators.flatMap((item) => observationsInWindow(item.points, view.from, view.to, {
+      seriesId: item.id,
+      frequency: item.frequency,
+      unit: item.unit,
+      source: item.series,
+      note: item.description,
+    })),
+  ];
+  return toCsv(rows);
+}
+
+function downloadText(filename: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function downloadPng(chart: ECharts | null, view: ViewState, monthlyEnd: string | null, asOf: string) {
+  if (!chart) return;
+  const url = chart.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#fff" });
+  const image = new Image();
+  image.onload = () => {
+    const header = 72;
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height + header * 2;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#163a5f";
+    context.font = "28px sans-serif";
+    const freq = view.rateFreq === "monthly" ? "月均" : "日度";
+    context.fillText(`联邦基金有效利率 · ${freq} · ${view.from} 至 ${view.to}`, 24, 40);
+    context.font = "20px sans-serif";
+    context.fillStyle = "#5c6778";
+    context.fillText(`来源 ${view.rateFreq === "monthly" ? "FRED FEDFUNDS" : "H.15 RIFSPFF_N.B"} · 截至 ${view.rateFreq === "monthly" ? monthlyEnd || "暂无" : asOf}`, 24, 72);
+    context.drawImage(image, 0, header * 2);
+    const link = document.createElement("a");
+    link.href = canvas.toDataURL("image/png");
+    link.download = `fed-policy-${view.rateFreq}-${view.from}-${view.to}.png`;
+    link.click();
+  };
+  image.src = url;
 }

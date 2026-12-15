@@ -77,6 +77,38 @@ class StatementDecisionTests(unittest.TestCase):
         self.assertEqual(establish["direction"], "cut")
         self.assertIsNone(establish["delta_bp"])
 
+    def test_keep_and_leave_are_holds_only_for_the_funds_rate(self):
+        kept = parse_statement_decision(
+            [
+                "In support of these goals, the Committee decided to keep the target range for the federal funds rate at 0 to 1/4 percent. "
+                "The Committee expects it will be appropriate to maintain this target range until labor market conditions have reached levels consistent with maximum employment."
+            ]
+        )
+        self.assertEqual(kept["direction"], "hold")
+        self.assertEqual(kept["delta_bp"], 0)
+        self.assertEqual(kept["after"]["lower"], 0)
+        self.assertEqual(kept["after"]["upper"], 0.25)
+        self.assertEqual(kept["confidence"], "high")
+        unchanged = parse_statement_decision(
+            ["the Committee decided to leave the target range for the federal funds rate unchanged."]
+        )
+        self.assertEqual(unchanged["confidence"], "low")
+        point = parse_statement_decision(
+            ["The Committee decided today to keep its target for the federal funds rate at 5-1/4 percent."]
+        )
+        self.assertEqual(point["direction"], "hold")
+        self.assertEqual(point["after"]["lower"], 5.25)
+        self.assertIsNone(
+            parse_statement_decision(
+                ["the Board of Governors decided to lower the discount rate by 75 basis points, to 0.5 percent."]
+            )
+        )
+        self.assertIsNone(
+            parse_statement_decision(
+                ["the Committee decided to purchase up to $300 billion of longer-term Treasury securities."]
+            )
+        )
+
     def test_paragraphs_from_real_statement_cache(self):
         path = ROOT / "data" / "cache" / "docs" / "stmt-20240918.htm"
         if not path.exists():
