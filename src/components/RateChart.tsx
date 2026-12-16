@@ -3,8 +3,10 @@ import * as echarts from "echarts";
 import type { Chair, IndicatorSeries, PlotPoint, Recession, TargetPayload } from "../types";
 import { daysBetween, fromUtcNoon, utcNoon } from "../lib/time";
 import { formatNumber } from "../lib/format";
+import { chartFrame } from "../lib/chartFrame";
 import { clusterByPixel, type Cluster } from "../lib/cluster";
 import { indexPoints, levelOn, monthReading } from "../lib/lookup";
+import { markerLabel } from "../lib/markerLabel";
 import { monthAnchors, nearestIso, panBy, windowLevels, yExtent, zoomAbout } from "../lib/viewport";
 import { eventsOnReading } from "../lib/tooltipEvents";
 
@@ -60,6 +62,7 @@ export function RateChart(props: Props) {
   const fromChart = useRef(false);
   const settleTimer = useRef(0);
   const [settle, setSettle] = useState(0);
+  const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
     if (!host.current) return;
@@ -164,8 +167,17 @@ export function RateChart(props: Props) {
       const date = dateFromPixel(instance, event.offsetX, event.offsetY);
       if (date) propsRef.current.onMeasurePoint(date);
     });
-    const observer = new ResizeObserver(() => instance.resize());
+    const publishSize = () => {
+      const width = Math.round(node.clientWidth);
+      const height = Math.round(node.clientHeight);
+      setPlotSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    const observer = new ResizeObserver(() => {
+      instance.resize();
+      publishSize();
+    });
     observer.observe(node);
+    publishSize();
     return () => {
       observer.disconnect();
       node.removeEventListener("wheel", onWheel);
@@ -186,16 +198,21 @@ export function RateChart(props: Props) {
     const node = host.current;
     if (!instance || !node) return;
     if (fromChart.current) return;
-    const option = buildOption(props, node.clientWidth || 900);
+    const option = buildOption(props, node.clientWidth || 900, node.clientHeight || 0);
     suppress.current = true;
     instance.setOption(option, { notMerge: true });
     window.setTimeout(() => {
       suppress.current = false;
     }, 0);
-  }, [props, settle]);
+  }, [props, settle, plotSize]);
 
   const subs = props.indicators.filter((item) => item.axis === "sub");
-  const height = 620 + subs.reduce((sum, item) => sum + (props.collapsed.includes(item.id) ? 28 : 150), 0);
+  const frame = chartFrame({
+    width: plotSize.width || 960,
+    showChairs: props.showChairs,
+    subCollapsed: subs.map((item) => props.collapsed.includes(item.id)),
+  });
+  const height = frame.hostHeight;
   const anchors = props.rateFreq === "monthly" ? monthAnchors(props.effr, props.from, props.to) : [];
   const single = anchors.length === 1 ? anchors[0] : null;
   return (
@@ -300,25 +317,26 @@ function dateFromPixel(instance: echarts.ECharts, x: number, y: number): string 
   return fallback === null ? null : nearestIso(fallback);
 }
 
-function buildOption(props: Props, width: number): echarts.EChartsOption {
+function buildOption(props: Props, width: number, hostHeight: number): echarts.EChartsOption {
   const show = (layer: string) => props.layers.includes(layer);
   const spanDays = Math.max(1, daysBetween(props.from, props.to));
-  const narrow = width < 640;
-  const padLeft = narrow ? 44 : 64;
-  const padRight = narrow ? 12 : 72;
+  const subsForFrame = props.indicators.filter((item) => item.axis === "sub");
+  const subCollapsed = subsForFrame.map((item) => props.collapsed.includes(item.id));
+  const natural = chartFrame({ width, showChairs: props.showChairs, subCollapsed }).hostHeight;
+  const extraMain = hostHeight > natural + 4 ? hostHeight - natural : 0;
+  const frame = chartFrame({ width, showChairs: props.showChairs, subCollapsed, extraMain });
+  const { padLeft, padRight, narrow } = frame;
   const grids: echarts.GridComponentOption[] = [];
   const xAxes: echarts.XAXisComponentOption[] = [];
   const yAxes: echarts.YAXisComponentOption[] = [];
   const series: echarts.SeriesOption[] = [];
-  let top = 28;
   const turnGrid = grids.length;
-  grids.push({ left: padLeft, right: padRight, top, height: 42 });
+  grids.push({ left: padLeft, right: padRight, top: frame.turn.top, height: frame.turn.height });
   xAxes.push(axis(turnGrid, false, spanDays, props.fullFrom, props.fullTo));
   yAxes.push({ type: "value", gridIndex: turnGrid, min: 0, max: 1, show: false });
-  top += 48;
   const mainGrid = grids.length;
-  const mainHeight = narrow ? 260 : 320;
-  grids.push({ left: padLeft, right: padRight, top, height: mainHeight });
+  const mainHeight = frame.main.height;
+  grids.push({ left: padLeft, right: padRight, top: frame.main.top, height: mainHeight });
   xAxes.push(axis(mainGrid, true, spanDays, props.fullFrom, props.fullTo));
   const mainExtent = mainY(props);
   yAxes.push({
@@ -348,18 +366,15 @@ function buildOption(props: Props, width: number): echarts.EChartsOption {
       splitLine: { show: false },
     });
   }
-  top += mainHeight + 8;
   const meetingGrid = grids.length;
-  grids.push({ left: padLeft, right: padRight, top, height: 26 });
+  grids.push({ left: padLeft, right: padRight, top: frame.meeting.top, height: frame.meeting.height });
   xAxes.push(axis(meetingGrid, false, spanDays, props.fullFrom, props.fullTo));
   yAxes.push({ type: "value", gridIndex: meetingGrid, min: 0, max: 1, show: false });
-  top += 32;
   const chairGrid = grids.length;
-  if (props.showChairs) {
-    grids.push({ left: padLeft, right: padRight, top, height: 22 });
+  if (props.showChairs && frame.chair) {
+    grids.push({ left: padLeft, right: padRight, top: frame.chair.top, height: frame.chair.height });
     xAxes.push(axis(chairGrid, false, spanDays, props.fullFrom, props.fullTo));
     yAxes.push({ type: "value", gridIndex: chairGrid, min: 0, max: 1, show: false });
-    top += 28;
   }
 
   if (show("recession")) {
@@ -427,9 +442,9 @@ function buildOption(props: Props, width: number): echarts.EChartsOption {
   const subs = props.indicators.filter((item) => item.axis === "sub");
   subs.forEach((indicator, index) => {
     const collapsed = props.collapsed.includes(indicator.id);
-    const height = collapsed ? 18 : 120;
+    const box = frame.subs[index];
     const gridIndex = grids.length;
-    grids.push({ left: padLeft, right: padRight, top, height });
+    grids.push({ left: padLeft, right: padRight, top: box.top, height: box.height });
     xAxes.push(axis(gridIndex, false, spanDays, props.fullFrom, props.fullTo));
     const extent = yExtent(collapsed ? [] : valuesInView(indicator.points, props.from, props.to), false);
     yAxes.push({
@@ -459,7 +474,6 @@ function buildOption(props: Props, width: number): echarts.EChartsOption {
       markLine: indicator.zeroLine ? { silent: true, symbol: "none", data: [{ yAxis: 0 }], lineStyle: { color: "#98a2b3" } } : undefined,
     });
     if (props.selectedDate) series.push(mark(gridIndex, props.selectedDate, mainGrid));
-    top += height + 16;
   });
 
   const zoom = {
@@ -478,7 +492,7 @@ function buildOption(props: Props, width: number): echarts.EChartsOption {
     yAxis: yAxes,
     dataZoom: [
       { ...zoom, type: "inside", disabled: true, zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false },
-      { ...zoom, type: "slider", height: 22, bottom: 4, fillerColor: "rgba(22,58,95,0.15)", borderColor: "#d5dbe3" },
+      { ...zoom, type: "slider", height: frame.sliderHeight, bottom: frame.sliderBottom, fillerColor: "rgba(22,58,95,0.15)", borderColor: "#d5dbe3" },
     ],
     series,
   };
@@ -552,27 +566,24 @@ function markerSeries(name: string, points: PlotPoint[], grid: number, width: nu
 
 function scatterData(name: string, points: PlotPoint[], width: number, prominent: boolean, from: string, to: string) {
   const clusters = clusterByPixel(points, from, to, Math.max(width - 140, 240), prominent ? 36 : 16);
-  return clusters.map((cluster) => ({
-    value: [utcNoon(cluster.anchor), prominent ? 0.35 : 0.55],
-    cluster: cluster.items,
-    symbol: symbolFor(cluster, prominent),
-    symbolRotate: cluster.items.length === 1 && cluster.items[0].direction === "cut" ? 180 : 0,
-    symbolSize: cluster.items.length > 1 ? 18 : prominent ? 12 : 8,
-    itemStyle: styleOf(cluster),
-    label: {
-      show: prominent || cluster.items.length > 1 || cluster.items[0]?.unscheduled,
-      formatter: labelFor(name, cluster, prominent),
-      fontSize: prominent ? 11 : 10,
-      color: "#1c2430",
-      position: "top" as const,
-    },
-  }));
-}
-
-function labelFor(name: string, cluster: Cluster<PlotPoint>, prominent: boolean): string {
-  if (cluster.items.length > 1) return name === "议息会议" ? `本组 ${cluster.items.length} 场` : String(cluster.items.length);
-  if (prominent) return cluster.items[0].tagLabel;
-  return cluster.items[0].unscheduled ? "临时" : "";
+  return clusters.map((cluster) => {
+    const label = markerLabel(name, cluster.items, prominent);
+    return {
+      value: [utcNoon(cluster.anchor), 0.5],
+      cluster: cluster.items,
+      symbol: symbolFor(cluster, prominent),
+      symbolRotate: cluster.items.length === 1 && cluster.items[0].direction === "cut" ? 180 : 0,
+      symbolSize: cluster.items.length > 1 ? 18 : prominent ? 12 : 8,
+      itemStyle: styleOf(cluster),
+      label: {
+        show: label.show,
+        formatter: label.text,
+        fontSize: 10,
+        color: "#1c2430",
+        position: "top" as const,
+      },
+    };
+  });
 }
 
 function symbolFor(cluster: Cluster<PlotPoint>, prominent: boolean): string {
