@@ -160,7 +160,66 @@ function reasonsPart(statement: string[], minutes: string[]): BriefPart {
       citations: [cite("statement", light.index, light.quote)],
     });
   }
-  return { title: "理由", lines: lines.slice(0, 4), pending: null };
+  for (const extra of minutesReasonLines(minutes)) {
+    if (lines.length >= 4) break;
+    if (lines.some((line) => line.text === extra.text)) continue;
+    lines.push(extra);
+  }
+  return { title: "理由", lines, pending: null };
+}
+
+function pceReadings(minutes: string[]): Array<{ text: string; index: number; quote: string }> {
+  const found: Array<{ text: string; index: number; quote: string }> = [];
+  minutes.forEach((paragraph, index) => {
+    const publishedTotal = paragraph.match(/price index for PCE[^.]{0,12}was ([\d.]+) percent in (\w+)/i);
+    const publishedCore = paragraph.match(/Core PCE price inflation[^.]{0,180}?was ([\d.]+) percent in (\w+)/i);
+    if (publishedTotal && publishedCore && publishedTotal[2].toLowerCase() === publishedCore[2].toLowerCase()) {
+      found.push({
+        text: `${monthZh(publishedTotal[2])}整体 PCE 同比 ${publishedTotal[1]}%，核心 PCE 同比 ${publishedCore[1]}%。`,
+        index: index + 1,
+        quote: clip(paragraph),
+      });
+    }
+    for (const sentence of paragraph.split(/(?<=\.)\s+/)) {
+      if (/price index for PCE/i.test(sentence)) continue;
+      const total = sentence.match(/total PCE price inflation was ([\d.]+) percent in (\w+)/i);
+      const core = sentence.match(/core PCE price inflation[^.]{0,160}?was ([\d.]+) percent/i);
+      if (!total || !core) continue;
+      const staff = /staff estimated/i.test(sentence);
+      found.push({
+        text: `${staff ? "工作人员估计，" : ""}${monthZh(total[2])}整体 PCE 同比 ${total[1]}%，核心 PCE 同比 ${core[1]}%。`,
+        index: index + 1,
+        quote: clip(sentence),
+      });
+    }
+  });
+  return found.slice(0, 2);
+}
+
+function minutesReasonLines(minutes: string[]): BriefLine[] {
+  const rules: Array<{ parts: RegExp[]; text: string }> = [
+    { parts: [/all participants supported raising the target range/i], text: "所有与会者支持把目标区间上调 25 bp。他们强调通胀仍然偏高，劳动力市场接近充分就业，经济活动以扎实速度扩张。" },
+    { parts: [/(?<!almost )(?<!most )all participants supported maintaining the current target range/i], text: "所有与会者支持维持当前联邦基金利率目标区间。" },
+    { parts: [/most participants expressed support for maintaining the target range/i], text: "多数与会者支持维持当前目标区间，认为再积累一些信息有助于判断怎样让通胀及时回到 2%。" },
+    { parts: [/favored an increase of 25 basis points/i, /inflation had remained too high/i], text: "主张上调 25 bp 的与会者认为通胀仍然过高，当前政策立场还不够紧。" },
+    { parts: [/almost all participants supported maintaining the current target range/i], text: "几乎所有与会者支持维持当前联邦基金利率目标区间。" },
+    { parts: [/most participants supported maintaining the current target range/i], text: "多数与会者支持维持当前联邦基金利率目标区间。" },
+    { parts: [/within (?:the|a) range of (?:plausible )?estimates of (?:the |its )?neutral level/i], text: "他们认为当前政策利率处在对中性水平估计的范围内。" },
+    { parts: [/too early to know how developments in the Middle East/i], text: "多数与会者认为，现在判断中东局势对美国经济的影响还太早。" },
+    { parts: [/holding the policy rate steady would allow the Committee to gather additional information/i], text: "维持利率是为了先看中东局势和其他因素如何影响经济前景，再决定要不要调整。" },
+    { parts: [/information that would accumulate in the intermeeting period could provide more clarity/i], text: "与会者认为，到下次会议前积累的信息有助于看清通胀前景。" },
+    { parts: [/preferred to lower the target range/i, /meaningfully restrictive/i], text: "主张下调的与会者认为当前利率仍明显偏紧，并把劳动力市场的下行风险看得比通胀持续偏高更重。" },
+    { parts: [/favored an increase of 25 basis points/i, /price pressures appeared broad based/i], text: "主张上调 25 bp 的与会者认为价格压力看起来比较普遍，委员会应采取更紧的立场。" },
+  ];
+  const lines: BriefLine[] = [];
+  for (const rule of rules) {
+    const found = minutes
+      .map((text, index) => ({ text, index }))
+      .find((item) => rule.parts.every((pattern) => pattern.test(item.text)));
+    if (!found) continue;
+    lines.push({ text: rule.text, citations: [cite("minutes", found.index + 1, clip(found.text))] });
+  }
+  return lines;
 }
 
 function macroPart(statement: string[], minutes: string[], minuteDoc: string): BriefPart {
@@ -174,16 +233,12 @@ function macroPart(statement: string[], minutes: string[], minuteDoc: string): B
       citations: [cite(solidMinutes ? minuteDoc : "statement", solid.index, solid.quote)],
     });
   }
-  const pce = findParagraph(minutes, /total PCE price inflation was [\d.]+ percent/i);
-  if (pce) {
-    const total = pce.text.match(/total PCE price inflation was ([\d.]+) percent in (\w+)/i);
-    const core = pce.text.match(/core PCE price inflation[^.]{0,120}?was ([\d.]+) percent/i);
-    if (total && core) {
-      lines.push({
-        text: `${monthZh(total[2])}整体 PCE 同比 ${total[1]}%，核心 PCE 同比 ${core[1]}%。`,
-        citations: [cite(minuteDoc, pce.index, pce.quote)],
-      });
-    }
+  const readings = pceReadings(minutes);
+  for (const reading of readings) {
+    lines.push({
+      text: reading.text,
+      citations: [cite(minuteDoc, reading.index, reading.quote)],
+    });
   }
   const jobs = findParagraph(minutes, /unemployment rate edged up to [\d.]+ percent|unemployment rate (?:was|stood at) [\d.]+ percent/i);
   if (jobs) {
@@ -203,7 +258,7 @@ function macroPart(statement: string[], minutes: string[], minuteDoc: string): B
     });
   }
   const inflation = findParagraph(statement, /Inflation remains (?:somewhat )?elevated|Inflation has made further progress/i);
-  if (inflation && !pce) {
+  if (inflation && readings.length === 0) {
     lines.push({
       text: /further progress/i.test(inflation.text) ? "声明称通胀进一步接近 2%，但仍偏高。" : "声明称通胀仍然偏高。",
       citations: [cite("statement", inflation.index, inflation.quote)],

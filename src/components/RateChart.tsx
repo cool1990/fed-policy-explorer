@@ -6,6 +6,7 @@ import { formatNumber } from "../lib/format";
 import { clusterByPixel, type Cluster } from "../lib/cluster";
 import { indexPoints, levelOn, monthReading } from "../lib/lookup";
 import { monthAnchors, nearestIso, panBy, windowLevels, yExtent, zoomAbout } from "../lib/viewport";
+import { eventsOnReading } from "../lib/tooltipEvents";
 
 export type { PlotPoint };
 
@@ -730,11 +731,9 @@ function tooltip(params: unknown, props: Props): string {
     if (!point || point[1] === null) lines.push(`${indicator.name}：该期无观测`);
     else lines.push(`${indicator.name}：${formatNumber(point[1], indicator.precision)} ${indicator.unitLabel || indicator.unit}（${point[0]}）`);
   }
-  const hits = rows.flatMap((row) => row.data?.cluster || []);
-  const seen = new Set<string>();
+  const monthly = props.rateFreq === "monthly";
+  const hits = eventsOnReading([...props.turns, ...props.meetings, ...props.actions], date, monthly);
   for (const hit of hits) {
-    if (seen.has(hit.id)) continue;
-    seen.add(hit.id);
     lines.push(hit.title);
     if (hit.announcement && hit.announcement !== hit.date) lines.push(`公告 ${hit.announcement}`);
     if (hit.effective && hit.effective !== hit.date) lines.push(`生效 ${hit.effective}`);

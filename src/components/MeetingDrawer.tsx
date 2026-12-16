@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { DocTab, Meeting, MeetingDocument, PolicyEvent } from "../types";
-import { decisionText, docLabel, formatLevel, kindLabel, summaryStatusLabel } from "../lib/format";
+import { decisionSentence, decisionText, docLabel, formatLevel, kindLabel, summaryStatusLabel } from "../lib/format";
 import type { MeetingBrief } from "../lib/brief";
 import { assessText } from "../lib/brief";
 
@@ -94,7 +94,7 @@ export function MeetingDrawer(props: Props) {
         {meeting && (
           <>
             <p className="kicker">{meeting.start === meeting.end ? meeting.end : `${meeting.start} 至 ${meeting.end}`} · {kindLabel(meeting.kind)}</p>
-            <h2>{decisionText(meeting.decision, meeting.delta_bp, meeting.decision_status)}</h2>
+            <h2>{decisionSentence(meeting.decision, meeting.delta_bp, meeting.before, meeting.after, meeting.decision_status)}</h2>
             <p>{formatLevel(meeting.before)} → {formatLevel(meeting.after)}</p>
             <p className="meta-line">
               会议结束 {meeting.end} · 公告日 {meeting.announcement_date || "暂无"} · 生效日 {meeting.effective_date || "暂无"}

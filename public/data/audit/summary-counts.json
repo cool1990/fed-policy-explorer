@@ -1,11 +1,11 @@
 {
   "counts": {
-    "link_only": 700,
+    "link_only": 695,
     "unverified": 6,
-    "partial": 150,
-    "source_pending": 47,
+    "partial": 144,
+    "source_pending": 51,
     "unpublished": 1,
-    "complete": 1
+    "complete": 8
   },
   "years": {
     "1954": {
@@ -409,8 +409,8 @@
       "complete": 0,
       "partial": 0,
       "excerpt": 0,
-      "source_pending": 0,
-      "link_only": 16,
+      "source_pending": 1,
+      "link_only": 15,
       "unpublished": 0,
       "verification_failed": 0
     },
@@ -429,8 +429,8 @@
       "complete": 0,
       "partial": 3,
       "excerpt": 0,
-      "source_pending": 2,
-      "link_only": 6,
+      "source_pending": 3,
+      "link_only": 5,
       "unpublished": 0,
       "verification_failed": 0
     },
@@ -509,18 +509,18 @@
       "complete": 0,
       "partial": 0,
       "excerpt": 0,
-      "source_pending": 0,
-      "link_only": 13,
+      "source_pending": 1,
+      "link_only": 12,
       "unpublished": 0,
       "verification_failed": 0
     },
     "2004": {
       "meetings": 8,
       "complete": 0,
-      "partial": 0,
+      "partial": 1,
       "excerpt": 0,
-      "source_pending": 0,
-      "link_only": 8,
+      "source_pending": 1,
+      "link_only": 6,
       "unpublished": 0,
       "verification_failed": 0
     },
@@ -736,8 +736,8 @@
     },
     "2026": {
       "meetings": 8,
-      "complete": 0,
-      "partial": 8,
+      "complete": 7,
+      "partial": 1,
       "excerpt": 0,
       "source_pending": 0,
       "link_only": 0,

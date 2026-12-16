@@ -3,6 +3,7 @@ import { assessText, buildBrief } from "./brief";
 import type { Meeting, MeetingDocument } from "../types";
 import meetingsJson from "../../public/data/meetings.json";
 import doc20240918 from "../../public/data/docs/2024-09-18.json";
+import doc20260128 from "../../public/data/docs/2026-01-28.json";
 import doc20260429 from "../../public/data/docs/2026-04-29.json";
 import doc20261209 from "../../public/data/docs/2026-12-09.json";
 import rejectedMinutes from "../../public/data/audit/rejected/2026-12-09.minutes.json";
@@ -11,6 +12,7 @@ const meetings = meetingsJson as Meeting[];
 const byId = new Map(meetings.map((meeting) => [meeting.id, meeting]));
 const docs: Record<string, MeetingDocument> = {
   "2024-09-18": doc20240918 as MeetingDocument,
+  "2026-01-28": doc20260128 as MeetingDocument,
   "2026-04-29": doc20260429 as MeetingDocument,
   "2026-12-09": doc20261209 as MeetingDocument,
 };
@@ -61,6 +63,18 @@ describe("four-part brief", () => {
     expect(text).not.toContain("4 人要求降息");
     const miran = brief.dissent.lines.find((line) => line.text.startsWith("Stephen") || line.text.includes("Miran 主张"));
     expect(miran?.text).not.toMatch(/因为|认为/);
+  });
+
+  it("uses a checked minutes sentence as the reason for holding in January 2026", () => {
+    const meeting = byId.get("2026-01-28");
+    if (!meeting) throw new Error("missing meeting");
+    const brief = buildBrief(meeting, doc("2026-01-28"), { updated: "2026-12-16" });
+    expect(brief.minutesStatus).toBe("ok");
+    expect(brief.reasons.lines.some((line) => line.text.includes("几乎所有与会者支持维持"))).toBe(true);
+    expect(brief.reasons.lines.some((line) => line.text.startsWith("所有与会者"))).toBe(false);
+    expect(brief.reasons.lines.some((line) => line.text.includes("中性"))).toBe(true);
+    expect(brief.reasons.lines.every((line) => line.citations.length > 0)).toBe(true);
+    expect(brief.decision.lines[0].text).toContain("维持 3.50%–3.75%");
   });
 
   it("does not turn an unpublished or error-page minutes file into a zero dissent", () => {
