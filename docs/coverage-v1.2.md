@@ -9,10 +9,10 @@
 
 - link_only：695
 - unverified：6
-- partial：144
-- source_pending：51
+- partial：38
+- source_pending：10
+- complete：155
 - unpublished：1
-- complete：8
 
 ## 样例
 
@@ -26,6 +26,6 @@
 | 2026-07-29 | complete | 维持 3.50%–3.75% 不变 | 9 票赞成、3 票反对。 | ok |
 | 2026-09-16 | complete | 加息 25 bp 至 3.75%–4.00% | 12 票赞成、0 票反对。 | ok |
 | 2026-10-28 | complete | 维持 3.75%–4.00% 不变 | 10 票赞成、2 票反对。 | ok |
-| 2026-12-09 | partial | 加息 25 bp 至 4.00%–4.25% | 12 票赞成、0 票反对。 | unpublished |
+| 2026-12-09 | complete | 加息 25 bp 至 4.00%–4.25% | 12 票赞成、0 票反对。 | unpublished |
 
 2024-09-18 的 Bowman 反对理由来自纪要，不来自声明里的替代方案。2026-04-29 的四张反对票按声明分成降息 25 bp 和反对宽松倾向两类，不写成四个人要求降息。

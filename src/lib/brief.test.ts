@@ -86,3 +86,25 @@ describe("four-part brief", () => {
     expect(brief.macro.lines.every((line) => !line.text.includes("page you were looking"))).toBe(true);
   });
 });
+
+describe("statement evidence when minutes are unavailable", () => {
+  const meeting = byId.get("2026-04-29")!;
+  const statementOnly: MeetingDocument = {
+    ...doc("2026-04-29"), texts: { statement: doc("2026-04-29").texts.statement },
+  };
+  it("keeps the energy-price explanation, growth, jobs and policy risks", () => {
+    const brief = buildBrief(meeting, statementOnly, { updated: "" });
+    const macro = brief.macro.lines.map(line => line.text).join(" ");
+    expect(macro).toContain("全球能源价格上涨");
+    expect(macro).toContain("稳健扩张");
+    expect(macro).toContain("失业率");
+    expect(brief.reasons.lines.some(line => line.text.includes("中东"))).toBe(true);
+    expect(brief.dissent.lines.some(line => ["Hammack", "Kashkari", "Logan", "宽松倾向"].every(s => line.text.includes(s)))).toBe(true);
+  });
+  it("retains unfamiliar wording and does not invent a vote or a reason", () => {
+    const quote = "Inflation has fallen sharply as shipping costs normalized.";
+    const brief = buildBrief(meeting, {id: meeting.id, texts: {statement: [quote]}}, {updated: ""});
+    expect(brief.macro.lines.some(line => line.citations.some(citation => citation.quote === quote))).toBe(true);
+    expect(brief.dissent.lines).toEqual([]);
+  });
+});

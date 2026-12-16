@@ -46,6 +46,11 @@ for (const meeting of meetings) {
 }
 
 writeFileSync("public/data/meetings.json", JSON.stringify(meetings));
+const metaPath = "public/data/meta.json";
+const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+meta.coverage.summary_complete = counts.complete || 0;
+meta.coverage.summary_excerpt = counts.excerpt || 0;
+writeFileSync(metaPath, JSON.stringify(meta));
 const lines = [
   "# 会议资料覆盖（V1.2）",
   "",

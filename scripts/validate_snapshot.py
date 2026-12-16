@@ -80,9 +80,11 @@ def main() -> int:
     notation = by_id.get("2025-08-22")
     if notation and notation.get("kind") != "notation":
         problems.append("2025-08-22 仍被当成例会")
-    september = by_id.get("2023-09-20")
-    if september and september.get("summary_status") == "complete":
-        problems.append("2023-09-20 的声明摘录被计成完整总结")
+    for meeting in meetings:
+        if meeting.get("summary_status") == "complete":
+            doc_path = DATA / "docs" / f"{meeting['id']}.json"
+            if not doc_path.exists() or not any(json.loads(doc_path.read_text(encoding="utf-8")).get("texts", {}).values()):
+                problems.append(f"{meeting['id']} 标为完整总结但缺少原文")
     if problems:
         print("\n".join(problems))
         return 1

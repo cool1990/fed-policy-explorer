@@ -1,3 +1,4 @@
+import { statementReadings, translateExtract } from "./statementEvidence";
 import type { Citation, Level, Meeting, MeetingDocument } from "../types";
 import { decisionSentence, formatLevel } from "./format";
 
@@ -110,24 +111,24 @@ function basisText(meeting: Meeting, statementOk: TextStatus, minutesOk: boolean
 
 function decisionPart(meeting: Meeting, statement: string[]): BriefPart {
   const parsed = parseDecision(statement);
-  if (parsed) {
+  if (parsed && !(meeting.decision_status === "verified" && meeting.after && meeting.delta_bp != null && parsed.sentence.match(/^[加降]息至/))) {
     const lines: BriefLine[] = [{ text: parsed.sentence, citations: [cite("statement", parsed.paragraph, parsed.quote)] }];
-    if (meeting.before) lines.push({ text: `调整前目标 ${formatLevel(meeting.before)}。`, citations: [] });
+    if (meeting.before && meeting.decision !== "hold") lines.push({ text: `调整前目标 ${formatLevel(meeting.before)}。`, citations: [] });
     else if (parsed.previous) lines.push({ text: `调整前目标 ${parsed.previous}。`, citations: [] });
     if (meeting.effective_date) lines.push({ text: `生效日 ${meeting.effective_date}。`, citations: [] });
     if (meeting.announcement_date && meeting.announcement_date !== meeting.end) {
       lines.push({ text: `公告日 ${meeting.announcement_date}，会议结束 ${meeting.end}。`, citations: [] });
     }
-    return { title: "决策", lines, pending: null };
+    return { title: "利率决策", lines, pending: null };
   }
   if (meeting.decision_status === "verified" && (meeting.decision === "hike" || meeting.decision === "cut" || meeting.decision === "hold")) {
     const sentence = decisionSentence(meeting.decision, meeting.delta_bp, meeting.before, meeting.after, meeting.decision_status);
     const lines: BriefLine[] = [{ text: sentence, citations: [] }];
     if (meeting.before && meeting.decision !== "hold") lines.push({ text: `调整前目标 ${formatLevel(meeting.before)}。`, citations: [] });
     if (meeting.effective_date) lines.push({ text: `生效日 ${meeting.effective_date}。`, citations: [] });
-    return { title: "决策", lines, pending: null };
+    return { title: "利率决策", lines, pending: null };
   }
-  return { title: "决策", lines: [], pending: null };
+  return { title: "利率决策", lines: [], pending: null };
 }
 
 function reasonsPart(statement: string[], minutes: string[]): BriefPart {
@@ -160,12 +161,19 @@ function reasonsPart(statement: string[], minutes: string[]): BriefPart {
       citations: [cite("statement", light.index, light.quote)],
     });
   }
+  const policy = statementReadings(statement, ["政策考量"]);
+  if (!lines.length) lines.push(...policy);
   for (const extra of minutesReasonLines(minutes)) {
-    if (lines.length >= 4) break;
+    if (lines.length >= 3) break;
     if (lines.some((line) => line.text === extra.text)) continue;
     lines.push(extra);
   }
-  return { title: "理由", lines, pending: null };
+  if (!lines.length || lines.every(line => /支持.*目标区间/.test(line.text))) {
+    for (const evidence of statementReadings(statement, ["通胀", "金融环境", "经济"]).slice(0, 2)) {
+      lines.push({ ...evidence, text: "声明列举的背景 · " + evidence.text });
+    }
+  }
+  return { title: "决策理由", lines, pending: null };
 }
 
 function pceReadings(minutes: string[]): Array<{ text: string; index: number; quote: string }> {
@@ -198,17 +206,17 @@ function pceReadings(minutes: string[]): Array<{ text: string; index: number; qu
 
 function minutesReasonLines(minutes: string[]): BriefLine[] {
   const rules: Array<{ parts: RegExp[]; text: string }> = [
-    { parts: [/all participants supported raising the target range/i], text: "所有与会者支持把目标区间上调 25 bp。他们强调通胀仍然偏高，劳动力市场接近充分就业，经济活动以扎实速度扩张。" },
+    { parts: [/all participants supported raising the target range/i], text: "所有与会者支持上调目标区间。" },
     { parts: [/(?<!almost )(?<!most )all participants supported maintaining the current target range/i], text: "所有与会者支持维持当前联邦基金利率目标区间。" },
-    { parts: [/most participants expressed support for maintaining the target range/i], text: "多数与会者支持维持当前目标区间，认为再积累一些信息有助于判断怎样让通胀及时回到 2%。" },
+    { parts: [/most participants expressed support for maintaining the target range/i], text: "多数与会者支持维持当前目标区间。" },
     { parts: [/favored an increase of 25 basis points/i, /inflation had remained too high/i], text: "主张上调 25 bp 的与会者认为通胀仍然过高，当前政策立场还不够紧。" },
     { parts: [/almost all participants supported maintaining the current target range/i], text: "几乎所有与会者支持维持当前联邦基金利率目标区间。" },
     { parts: [/most participants supported maintaining the current target range/i], text: "多数与会者支持维持当前联邦基金利率目标区间。" },
     { parts: [/within (?:the|a) range of (?:plausible )?estimates of (?:the |its )?neutral level/i], text: "他们认为当前政策利率处在对中性水平估计的范围内。" },
     { parts: [/too early to know how developments in the Middle East/i], text: "多数与会者认为，现在判断中东局势对美国经济的影响还太早。" },
-    { parts: [/holding the policy rate steady would allow the Committee to gather additional information/i], text: "维持利率是为了先看中东局势和其他因素如何影响经济前景，再决定要不要调整。" },
+    { parts: [/holding the policy rate steady would allow the Committee to gather additional information/i], text: "维持利率有助于委员会收集更多信息，再判断是否调整政策。" },
     { parts: [/information that would accumulate in the intermeeting period could provide more clarity/i], text: "与会者认为，到下次会议前积累的信息有助于看清通胀前景。" },
-    { parts: [/preferred to lower the target range/i, /meaningfully restrictive/i], text: "主张下调的与会者认为当前利率仍明显偏紧，并把劳动力市场的下行风险看得比通胀持续偏高更重。" },
+    { parts: [/preferred (?:at this meeting )?to lower the target range/i, /meaningfully restrictive/i], text: "主张下调的与会者认为当前利率仍明显偏紧，并把劳动力市场的下行风险看得比通胀持续偏高更重。" },
     { parts: [/favored an increase of 25 basis points/i, /price pressures appeared broad based/i], text: "主张上调 25 bp 的与会者认为价格压力看起来比较普遍，委员会应采取更紧的立场。" },
   ];
   const lines: BriefLine[] = [];
@@ -224,15 +232,7 @@ function minutesReasonLines(minutes: string[]): BriefLine[] {
 
 function macroPart(statement: string[], minutes: string[], minuteDoc: string): BriefPart {
   const lines: BriefLine[] = [];
-  const solidMinutes = findParagraph(minutes, /real gross domestic product \(GDP\) had expanded solidly|economic activity had continued to expand at a solid pace/i);
-  const solidStatement = findParagraph(statement, /economic activity has continued to expand at a solid pace|economic activity is expanding at a (?:solid|strong) pace|economic activity has been expanding at a solid pace/i);
-  const solid = solidMinutes || solidStatement;
-  if (solid) {
-    lines.push({
-      text: /strong pace/i.test(solid.text) ? "经济活动以较强速度扩张。" : "经济持续稳健扩张。",
-      citations: [cite(solidMinutes ? minuteDoc : "statement", solid.index, solid.quote)],
-    });
-  }
+  lines.push(...statementReadings(statement, ["经济", "通胀", "就业", "金融环境"]));
   const readings = pceReadings(minutes);
   for (const reading of readings) {
     lines.push({
@@ -253,40 +253,30 @@ function macroPart(statement: string[], minutes: string[], minuteDoc: string): B
   const yields = findParagraph(minutes, /Nominal Treasury yields declined notably/i);
   if (yields) {
     lines.push({
-      text: "两次会议之间美债名义收益率明显下降。这一条来自金融市场回顾，不作为决策理由。",
+      text: "两次会议之间美债名义收益率明显下降。",
       citations: [cite(minuteDoc, yields.index, yields.quote)],
     });
   }
-  const inflation = findParagraph(statement, /Inflation remains (?:somewhat )?elevated|Inflation has made further progress/i);
-  if (inflation && readings.length === 0) {
-    lines.push({
-      text: /further progress/i.test(inflation.text) ? "声明称通胀进一步接近 2%，但仍偏高。" : "声明称通胀仍然偏高。",
-      citations: [cite("statement", inflation.index, inflation.quote)],
-    });
-  }
-  return {
-    title: "宏观环境",
-    lines,
-    pending: lines.length ? "纪要或声明里的数字是会时引用的转述。没有单独的发布日期和历史版本，不标为会前已知。" : null,
-  };
+  return { title: "宏观环境", lines, pending: null };
 }
 
 function dissentPart(statement: string[], minutes: string[]): BriefPart {
   const voteLine = findParagraph(statement, /\d+\s*[–—-]\s*\d+\s*vote/i);
-  const voting = findParagraph(statement, /Voting (for|against) the monetary policy action/i);
+  const forVote = findParagraph(statement, /Voting for (?:the )?(?:FOMC )?(?:monetary )?policy action/i);
+  const againstVote = findParagraph(statement, /Voting against/i);
+  const voting = againstVote || forVote;
   const tally = voteLine?.text.match(/(\d+)\s*[–—-]\s*(\d+)\s*vote/i);
   const groups = voting ? dissentGroups(voting.text) : [];
-  const yesNames = voting ? yesNamesFrom(voting.text) : [];
-  let yes = tally ? Number(tally[1]) : yesNames.length || null;
+  const yesNames = forVote ? yesNamesFrom(forVote.text) : [];
+  const yes = tally ? Number(tally[1]) : yesNames.length || null;
   let no = tally ? Number(tally[2]) : null;
-  if (no === null) no = groups.reduce((sum, group) => sum + group.names.length, 0);
+  if (no === null && groups.length) no = groups.reduce((sum, group) => sum + group.names.length, 0);
+  if (no === null && !againstVote && yesNames.length && forVote && /(?:;|,) and [A-Z][^;]{2,60}\./.test(forVote.text)) no = 0;
   if (!voting && !voteLine) return { title: "反对意见", lines: [], pending: "票数待核实" };
-  if (yes === null || (no === 0 && !tally && groups.length === 0 && !/unanimous|12\s*[–—-]\s*0|approved .* 0 vote/i.test(statement.join(" ")))) {
-    if (!(tally && Number(tally[2]) === 0)) return { title: "反对意见", lines: [], pending: "票数待核实" };
-  }
+  if (no === null) return { title: "反对意见", lines: [], pending: "票数待核实" };
   const explicitZero = no === 0 && Boolean(tally);
   const lines: BriefLine[] = [{
-    text: `${yes} 票赞成、${no} 票反对。`,
+    text: `${yes === null ? "" : yes + " 票赞成、"}${no} 票反对。`,
     citations: [
       ...(voteLine ? [cite("statement", voteLine.index, voteLine.quote)] : []),
       ...(voting ? [cite("statement", voting.index, voting.quote)] : []),
@@ -297,8 +287,8 @@ function dissentPart(statement: string[], minutes: string[]): BriefPart {
     const alternative = alternativeOf(group.clause);
     const objection = objectionOf(group.clause);
     const names = group.names.join("、");
-    if (alternative) lines.push({ text: `${names} ${alternative}。`, citations: voting ? [cite("statement", voting.index, voting.quote)] : [] });
-    if (objection) lines.push({ text: `${names} ${objection}。`, citations: voting ? [cite("statement", voting.index, voting.quote)] : [] });
+    if (!alternative && !objection) lines.push({text: names + (group.clause ? " · " + (translateExtract(group.clause) || group.clause) : ""), citations: voting ? [cite("statement", voting.index, voting.text)] : []});
+    if (alternative || objection) lines.push({ text: `${names} ${[alternative, objection].filter(Boolean).join("，")}。`, citations: voting ? [cite("statement", voting.index, voting.quote)] : [] });
     for (const name of group.names) {
       const reason = minutesReason(name, minutes);
       if (reason) lines.push({ text: reason.text, citations: [cite("minutes", reason.index, reason.quote)] });
@@ -323,9 +313,9 @@ function minutesReason(name: string, minutes: string[]): { text: string; index: 
 }
 
 function alternativeOf(clause: string): string | null {
-  const cut = clause.match(/preferred to lower the target range[^.]*?by (1\/4|1\/2|25|50) (?:percentage point|basis points)/i);
+  const cut = clause.match(/preferred (?:at this meeting )?to lower the target range[^.]*?by (1\/4|1\/2|3\/4|0\.5|25|50|75) (?:percentage point|basis points)/i);
   if (cut) return `主张降息 ${bpOf(cut[1])} bp`;
-  const hike = clause.match(/preferred to raise the target range[^.]*?by (1\/4|1\/2|25|50) (?:percentage point|basis points)/i);
+  const hike = clause.match(/preferred (?:at this meeting )?to raise the target range[^.]*?by (1\/4|1\/2|3\/4|0\.5|25|50|75) (?:percentage point|basis points)/i);
   if (hike) return `主张加息 ${bpOf(hike[1])} bp`;
   if (/supported maintaining the target range/i.test(clause)) return "支持维持目标区间不变";
   return null;
@@ -337,22 +327,29 @@ function objectionOf(clause: string): string | null {
 }
 
 function bpOf(token: string): number {
+  if (token === "0.5") return 50;
+  if (token === "3/4") return 75;
   if (token === "1/4") return 25;
   if (token === "1/2") return 50;
   return Number(token);
 }
 
 function yesNamesFrom(paragraph: string): string[] {
-  const match = paragraph.match(/Voting for the monetary policy action were (.+?)\. Voting against/i);
+  const match = paragraph.match(/Voting for (?:the )?(?:FOMC )?(?:monetary )?policy action (?:were|was):? (.+?)(?:\.(?=\s+(?:Voting|In a related|For media|Implementation|Statement Regarding)|$)|$)/i);
   if (!match) return [];
   return splitNames(match[1]);
 }
 
 function dissentGroups(paragraph: string): Array<{ names: string[]; clause: string }> {
-  const match = paragraph.match(/Voting against this action (?:were|was) (.+)$/i);
+  const match = paragraph.match(/Voting against(?: (?:this|the) (?:monetary policy action|action|policy|decision))? (?:were|was):? (.+)$/i);
   if (!match) return [];
-  return match[1].split(/;\s*and\s+/).flatMap((group) => {
-    const pieces = group.split(/,\s*who\s+/);
+  return match[1].split(/\. (?:In a related action|For media|Implementation Note)/i)[0].split(/;\s*(?:and\s+)?(?=[A-Z])/).flatMap(group => {
+    const boundary = group.match(/, and (?=[A-Z][a-z]+ (?:[A-Z]\. )?[A-Z][a-z]+, who)/);
+    const offset = boundary?.index;
+    return offset !== undefined && /, who /.test(group.slice(0, offset))
+      ? [group.slice(0, offset), group.slice(offset + 6)] : [group];
+  }).flatMap((group) => {
+    const pieces = group.split(/,\s*(?:each of whom|all of whom|who)\s+/);
     const names = splitNames(pieces[0] || "");
     const clause = pieces.slice(1).join(", who ");
     if (!names.length) return [];
@@ -362,8 +359,9 @@ function dissentGroups(paragraph: string): Array<{ names: string[]; clause: stri
 
 function splitNames(value: string): string[] {
   return value
-    .replace(/,?\s*Vice Chair\b/g, "")
-    .replace(/,?\s*Chair\b/g, "")
+    .replace(/,?\s*Vice Chair(?:man)?\b/g, "")
+    .replace(/,?\s*Chair(?:man)?\b/g, "")
+    .replace(/, Jr\./g, " Jr.")
     .split(/;|,|\band\b/)
     .map((item) => item.replace(/\./g, "").replace(/\s+/g, " ").trim())
     .filter(isPerson);
@@ -378,10 +376,16 @@ function isPerson(name: string): boolean {
 function parseDecision(statement: string[]): { sentence: string; paragraph: number; quote: string; previous: string | null } | null {
   for (let index = 0; index < statement.length; index += 1) {
     const text = statement[index];
-    const range = text.match(/decided to (raise|lower|maintain) the target range for the federal funds rate(?: by ([\d/]+) (?:percentage point|basis points))? (?:to|at) ([^.]+)/i);
+    const normalized = text.split(/Voting (?:for|against)/i)[0].replace(/[‑–]/g, "-");
+    const hold = normalized.match(/(?:will (?:maintain|keep) the target range for the federal funds rate at|keeping its target for the federal funds rate at|current (?:exceptionally low )?target range for the federal funds rate of|how long to maintain the current|reaffirmed its view that the current) ([\d./-]+(?: to [\d./-]+)?) percent/i);
+    if (hold) {
+      const level = rangeText(hold[1]);
+      if (level) return { sentence: `维持 ${level} 不变`, paragraph: index + 1, quote: hold[0], previous: null };
+    }
+    const range = normalized.match(/decided to (raise|lower|maintain|keep) the target range for the federal funds rate(?: by ([\d./]+) (?:percentage points?|basis points))? (?:to|at) ([\d./-]+(?: to [\d./-]+)?) percent/i);
     if (!range) continue;
-    const verb = range[1].toLowerCase();
-    const amount = range[2] ? bpOf(range[2]) : verb === "maintain" ? 0 : null;
+    const verb = range[1].toLowerCase() === "keep" ? "maintain" : range[1].toLowerCase();
+    const amount = range[2] ? (/basis points/i.test(range[0]) ? Number(range[2]) : 100 * (mixedNumber(range[2]) ?? NaN)) : verb === "maintain" ? 0 : null;
     const target = rangeText(range[3]);
     if (!target) continue;
     let sentence = "";
@@ -419,7 +423,8 @@ function mixedNumber(token: string): number | null {
 function findParagraph(paragraphs: string[], pattern: RegExp): { text: string; index: number; quote: string } | null {
   for (let index = 0; index < paragraphs.length; index += 1) {
     if (pattern.test(paragraphs[index])) {
-      return { text: paragraphs[index], index: index + 1, quote: clip(paragraphs[index]) };
+      const sentence = paragraphs[index].split(/(?<=[.!?])\s+(?=[A-Z])/).find(s => pattern.test(s));
+      return { text: paragraphs[index], index: index + 1, quote: sentence || paragraphs[index] };
     }
   }
   return null;

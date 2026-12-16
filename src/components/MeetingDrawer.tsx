@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { DocTab, Meeting, MeetingDocument, PolicyEvent } from "../types";
-import { decisionSentence, decisionText, docLabel, formatLevel, kindLabel, summaryStatusLabel } from "../lib/format";
+import { decisionSentence, decisionText, docLabel, formatLevel, kindLabel } from "../lib/format";
 import type { MeetingBrief } from "../lib/brief";
 import { assessText } from "../lib/brief";
 
@@ -94,22 +94,26 @@ export function MeetingDrawer(props: Props) {
         {meeting && (
           <>
             <p className="kicker">{meeting.start === meeting.end ? meeting.end : `${meeting.start} 至 ${meeting.end}`} · {kindLabel(meeting.kind)}</p>
-            <h2>{decisionSentence(meeting.decision, meeting.delta_bp, meeting.before, meeting.after, meeting.decision_status)}</h2>
-            <p>{formatLevel(meeting.before)} → {formatLevel(meeting.after)}</p>
-            <p className="meta-line">
-              会议结束 {meeting.end} · 公告日 {meeting.announcement_date || "暂无"} · 生效日 {meeting.effective_date || "暂无"}
-              {meeting.credibility === "reconstructed" ? " · 历史重建" : ""}
-            </p>
-            <p>资料：{summaryStatusLabel(meeting.summary_status, meeting.has_summary)}</p>
-            <p>{meeting.cycle_tags.map((tag) => tag.label).join(" · ") || (meeting.decision_status === "unverified" ? "未核实，不标为维持。" : "没有周期标签。")}</p>
-            {meeting.cycle_tags.some((tag) => tag.id === "cycle_last") && <p>末次为事后确认。</p>}
-            {meeting.dissent && (
-              <details>
-                <summary>投票及反对理由（官方英文，默认收起）</summary>
-                <p className="dissent">{meeting.dissent}</p>
-              </details>
+            {props.tab !== "summary" && <h2>{decisionSentence(meeting.decision, meeting.delta_bp, meeting.before, meeting.after, meeting.decision_status)}</h2>}
+            <div className="tabs" role="tablist">
+              {TABS.map((item) => (
+                <button key={item.id} type="button" role="tab" aria-selected={props.tab === item.id} onClick={() => props.onTab(item.id)}>{item.label}</button>
+              ))}
+            </div>
+            {props.docState === "loading" && <p>正在读取文档…</p>}
+            {props.docState === "error" && (
+              <p>文档请求失败，不是“暂无资料”。<button type="button" onClick={props.onRetry}>重试</button></p>
             )}
-            {props.macro.length > 0 && (
+            {props.tab === "summary" && props.docState === "ready" && (
+              <Summary brief={props.brief} onHighlight={props.onHighlight} />
+            )}
+            {props.tab === "statement" && (
+              <Statement document={props.document} meeting={meeting} highlight={props.highlight} onBack={props.onBackToSummary} />
+            )}
+            {props.tab === "minutes" && (
+              <Minutes document={props.document} meeting={meeting} highlight={props.highlight} onBack={props.onBackToSummary} linkedId={props.linkedMinutesId} onOpen={props.onOpenMeeting} />
+            )}
+            {props.tab === "summary" && props.macro.length > 0 && (
               <details>
                 <summary>事后数据对照</summary>
                 <table className="macro">
@@ -123,24 +127,6 @@ export function MeetingDrawer(props: Props) {
                 <p className="meta-line">没有可核验的发布日期和历史版本，因此放在事后数据对照，标为最新修订，不标会前已知。</p>
               </details>
             )}
-            <div className="tabs" role="tablist">
-              {TABS.map((item) => (
-                <button key={item.id} type="button" role="tab" aria-selected={props.tab === item.id} onClick={() => props.onTab(item.id)}>{item.label}</button>
-              ))}
-            </div>
-            {props.docState === "loading" && <p>正在读取文档…</p>}
-            {props.docState === "error" && (
-              <p>文档请求失败，不是“暂无资料”。<button type="button" onClick={props.onRetry}>重试</button></p>
-            )}
-            {props.tab === "summary" && (
-              <Summary brief={props.brief} onHighlight={props.onHighlight} />
-            )}
-            {props.tab === "statement" && (
-              <Statement document={props.document} meeting={meeting} highlight={props.highlight} onBack={props.onBackToSummary} />
-            )}
-            {props.tab === "minutes" && (
-              <Minutes document={props.document} meeting={meeting} highlight={props.highlight} onBack={props.onBackToSummary} linkedId={props.linkedMinutesId} onOpen={props.onOpenMeeting} />
-            )}
             {props.tab === "other" && <Others meeting={meeting} />}
           </>
         )}
@@ -153,21 +139,21 @@ function Summary({ brief, onHighlight }: { brief: MeetingBrief | null; onHighlig
   if (!brief) return <p>没有可核对的原文。</p>;
   return (
     <div data-testid="brief">
-      <p className="meta-line">{brief.basis} 更新日 {brief.updated}</p>
       {[brief.decision, brief.reasons, brief.macro, brief.dissent].map((part) => (
         <section key={part.title}>
           <h3>{part.title}</h3>
           {part.lines.map((line) => (
-            <div key={line.text}>
-              <p>{line.text}</p>
-              <QuoteList citations={line.citations} onHighlight={onHighlight} />
-            </div>
+            <p key={line.text}>{line.text}</p>
           ))}
+          {part.lines.some(line => line.citations.length > 0) && <details>
+            <summary>查看依据</summary>
+            <QuoteList citations={part.lines.flatMap(line => line.citations).filter((c,i,all) => all.findIndex(other => other.doc === c.doc && other.paragraph === c.paragraph) === i)} onHighlight={onHighlight} />
+          </details>}
           {!part.lines.length && <p className="meta-line">{part.pending || "暂无已核验证据"}</p>}
           {part.pending && part.lines.length > 0 && <p className="meta-line">{part.pending}</p>}
         </section>
       ))}
-      {brief.monthRate && <p>{brief.monthRate}</p>}
+      <p className="meta-line">{brief.basis}</p>
     </div>
   );
 }
