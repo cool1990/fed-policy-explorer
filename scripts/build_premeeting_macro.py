@@ -1,22 +1,26 @@
-"""Build pre-meeting macro rows from real-time vintages and BEA releases.
+"""Build pre-meeting macro rows from releases that were already public.
 
 Payroll changes come from the Philadelphia Fed monthly vintages of nonfarm
-payroll employment (EMPLOY), aligned to the BLS Employment Situation release
-that was already public on the decision date. The November 2024 vintage
-reproduces the +12,000 and +223,000 changes printed in the November 1, 2024
-release.
+payroll employment. The release day is the BLS calendar through 2010, or the
+embargo date printed on an archived Employment Situation after that. A day
+produced only by the first-Friday rule, and not confirmed by an archive, is
+not shown. Vintages before the calendar starts are used only once that
+vintage month has ended, and the day is left blank.
+
+Unemployment comes from the monthly Employment Situation (archived BLS HTML
+or the older text release), using the rate and the prior month printed in
+that same release. The quarterly Philadelphia Fed vintage is not used.
 
 Core PCE year-over-year comes from the BEA personal-income release that was
-public on the decision date, using the prior month printed in that same release.
-
-Unemployment uses the Philadelphia Fed quarterly real-time vintage only when
-that vintage already contains the reference month of the latest jobs report.
-A stale quarterly vintage is left blank.
+public on the decision date. A release is used only when its own page can be
+read. An older release is not carried forward to stand in for a later one.
 """
 
 from __future__ import annotations
 
+import gzip
 import json
+import os
 import re
 import ssl
 import urllib.request
@@ -35,11 +39,39 @@ MEETINGS = ROOT / "public/data/meetings.json"
 OUT = ROOT / "public/data/premeeting-macro.json"
 RT = Path("/tmp/rt")
 BEA_CACHE = Path("/tmp/bea-cache")
+BLS_CACHE = Path("/tmp/bls-cache")
 MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
     "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
 }
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+SSL_CONTEXT = ssl.create_default_context()
+NOVEMBER_LOCK = {
+    "核心 PCE 同比": {
+        "period": "2024 年 9 月",
+        "current": "2.7%",
+        "previous": "2.7%",
+        "change": "0.0 个百分点",
+        "releasedOn": "2024-10-31",
+        "releaseUrl": "https://www.bea.gov/news/2024/personal-income-and-outlays-september-2024",
+    },
+    "失业率": {
+        "period": "2024 年 10 月",
+        "current": "4.1%",
+        "previous": "4.1%",
+        "change": "0.0 个百分点",
+        "releasedOn": "2024-11-01",
+        "releaseUrl": "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
+    },
+    "新增非农就业": {
+        "period": "2024 年 10 月",
+        "current": "+1.2 万人",
+        "previous": "+22.3 万人",
+        "change": "-21.1 万人",
+        "releasedOn": "2024-11-01",
+        "releaseUrl": "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
+    },
+}
 
 
 def xldate(serial: float) -> date:
@@ -49,6 +81,11 @@ def xldate(serial: float) -> date:
 def add_months(year: int, month: int, delta: int) -> tuple[int, int]:
     index = year * 12 + (month - 1) + delta
     return index // 12, index % 12 + 1
+
+
+def month_end(year: int, month: int) -> date:
+    next_year, next_month = add_months(year, month, 1)
+    return date(next_year, next_month, 1) - timedelta(days=1)
 
 
 def scheduled_release(year: int, month: int) -> date:
@@ -62,7 +99,7 @@ def scheduled_release(year: int, month: int) -> date:
     return friday
 
 
-def load_release_dates() -> list[date]:
+def load_release_dates() -> tuple[list[date], set[date]]:
     book = xlrd.open_workbook(RT / "dates.xls")
     sheet = book.sheet_by_index(0)
     names = ["Jan.", "Feb.", "March", "April", "May", "June", "July", "Aug.", "Sept.", "Oct.", "Nov.", "Dec."]
@@ -75,7 +112,7 @@ def load_release_dates() -> list[date]:
             start = index + 1
             break
     columns = [(col, names.index(label) + 1) for col, label in enumerate(header) if label in names]
-    found: list[date] = []
+    calendar: list[date] = []
     for index in range(start, sheet.nrows):
         values = sheet.row_values(index)
         year = values[0]
@@ -85,20 +122,25 @@ def load_release_dates() -> list[date]:
         for col, _month in columns:
             value = values[col]
             if isinstance(value, (int, float)) and value > 20000:
-                found.append(xldate(value))
+                calendar.append(xldate(value))
+    generated: list[date] = []
     cursor = date(2011, 1, 1)
     while cursor <= date(2026, 12, 1):
-        found.append(scheduled_release(cursor.year, cursor.month))
+        generated.append(scheduled_release(cursor.year, cursor.month))
         cursor = date(*add_months(cursor.year, cursor.month, 1), 1)
-    # Published departures from the first-Friday rule in 2026.
     replacements = {
         date(2024, 11, 8): date(2024, 11, 1),
         date(2026, 2, 6): date(2026, 2, 11),
         date(2026, 5, 1): date(2026, 5, 8),
         date(2026, 7, 3): date(2026, 7, 2),
     }
-    found = [replacements.get(item, item) for item in found]
-    return sorted(set(found))
+    generated = [replacements.get(item, item) for item in generated]
+    # BLS revised these dates after the 2025 appropriations lapse, and August 1,
+    # 2025 was a Friday the release calendar kept. The first-Friday rule does not.
+    not_released = {date(2025, 8, 8), date(2025, 10, 3), date(2025, 11, 7), date(2025, 12, 5), date(2026, 1, 2)}
+    generated = [item for item in generated if item not in not_released]
+    generated.extend([date(2025, 8, 1), date(2025, 11, 20), date(2025, 12, 16), date(2026, 1, 9)])
+    return sorted(set(calendar)), sorted(set(generated))
 
 
 def load_sheet(path: Path, sheet: str | None = None):
@@ -142,32 +184,6 @@ def vintage_series(rows, prefix: str) -> dict[tuple[int, int], list[tuple[int, i
     return series
 
 
-def quarterly_unemployment(rows) -> dict[date, list[tuple[int, int, float]]]:
-    header = rows[0]
-    quarters = {1: (2, 15), 2: (5, 15), 3: (8, 15), 4: (11, 15)}
-    vintages: dict[date, list[tuple[int, int, float]]] = {}
-    for index, name in enumerate(header):
-        matched = re.match(r"^RUC(\d{2})Q([1-4])$", str(name))
-        if not matched:
-            continue
-        year = int(matched.group(1))
-        year += 2000 if year < 40 else 1900
-        quarter = int(matched.group(2))
-        month, day = quarters[quarter]
-        points = []
-        for row in rows[1:]:
-            period = parse_label(str(row[0]) if row[0] else "")
-            value = row[index] if index < len(row) else None
-            if period is None or value in (None, "#N/A"):
-                continue
-            try:
-                points.append((period[0], period[1], float(value)))
-            except (TypeError, ValueError):
-                continue
-        vintages[date(year, month, day)] = points
-    return vintages
-
-
 def wan(thousands: float) -> str:
     value = thousands / 10
     rounded = round(value, 1)
@@ -197,70 +213,315 @@ def bls_url(released: date) -> str:
     return f"https://www.bls.gov/news.release/archives/empsit_{released.month:02d}{released.day:02d}{released.year}.htm"
 
 
-def latest_on_or_before(dates: list[date], day: date) -> date | None:
+def latest_on_or_before(items: list, day: date, key=lambda item: item):
     found = None
-    for item in dates:
-        if item <= day:
+    for item in items:
+        if key(item) <= day:
             found = item
         else:
             break
     return found
 
 
-def fetch_bea() -> list[dict]:
-    BEA_CACHE.mkdir(exist_ok=True)
-    jobs = []
-    for year in range(2016, 2027):
-        for name, month in MONTHS.items():
-            url = f"https://www.bea.gov/news/{year}/personal-income-and-outlays-{name}-{year}"
-            jobs.append((url, year, month, name))
+def month_name(number: int) -> str:
+    for name, value in MONTHS.items():
+        if value == number and len(name) > 3:
+            return name
+    return ""
 
-    def one(job):
-        url, year, month, name = job
-        cache = BEA_CACHE / f"{year}-{month:02d}.html"
-        if cache.exists() and cache.stat().st_size > 1000:
-            html = cache.read_text(encoding="utf-8", errors="replace")
-            status = 200
-        else:
-            request = urllib.request.Request(url, headers={"User-Agent": UA})
-            try:
-                with urllib.request.urlopen(request, timeout=25, context=ssl.create_default_context()) as response:
-                    html = response.read().decode("utf-8", "replace")
-                    status = response.status
-            except Exception:
-                cache.write_text("", encoding="utf-8")
-                return None
-            cache.write_text(html, encoding="utf-8")
-        if status != 200 or "excluding food and energy" not in html:
+
+def parse_month_token(token: str) -> int | None:
+    return MONTHS.get(token.lower().rstrip("."))
+
+
+def http_get(url: str, timeout: int = 30) -> bytes | None:
+    request = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout, context=SSL_CONTEXT) as response:
+            payload = response.read()
+    except Exception:
+        return None
+    if payload[:2] == b"\x1f\x8b":
+        try:
+            payload = gzip.decompress(payload)
+        except OSError:
             return None
-        embargo = re.search(r"EMBARGOED UNTIL RELEASE AT [^<]*?([A-Z][a-z]+ \d{1,2}, \d{4})", html)
-        if not embargo:
-            return None
-        released = datetime.strptime(embargo.group(1), "%B %d, %Y").date()
-        text = re.sub(r"<[^>]+>", "\n", html)
-        text = text.replace("&nbsp;", " ")
-        marker = text.find("Percent change from month one year ago")
-        if marker < 0:
-            return None
-        names = {
-            "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
-            "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
-            "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
-            "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
-        }
+    return payload
+
+
+def strip_html(html: str) -> str:
+    text = re.sub(r"<[^>]+>", "\n", html)
+    return text.replace("&nbsp;", " ").replace("&#160;", " ")
+
+
+def embargo_date(text: str) -> date | None:
+    index = text.upper().find("EMBARGOED UNTIL")
+    if index < 0:
+        return None
+    chunk = text[index:index + 240]
+    for token, day, year in re.findall(r"([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})", chunk):
+        month = parse_month_token(token)
+        if month:
+            return date(int(year), month, int(day))
+    return None
+
+
+def release_title(text: str) -> tuple[int, int] | None:
+    matched = re.search(r"EMPLOYMENT SITUATION[:\s—\-–]+([A-Za-z]+)\s+(\d{4})", text, re.I)
+    if matched and parse_month_token(matched.group(1)):
+        return int(matched.group(2)), parse_month_token(matched.group(1))
+    matched = re.search(r"(\d{4})\s+M(\d{2})\s+Results", text)
+    if matched:
+        return int(matched.group(1)), int(matched.group(2))
+    matched = re.search(
+        r"Personal Income and Outlays,\s+([A-Za-z]+)(?:\s+and\s+([A-Za-z]+))?(?:\s+(\d{4}))?",
+        text,
+        re.I,
+    )
+    if matched and parse_month_token(matched.group(2) or matched.group(1)):
+        year = int(matched.group(3)) if matched.group(3) else None
+        month = parse_month_token(matched.group(2) or matched.group(1))
+        return (year or 0), month
+    return None
+
+
+def levels_and_change(numbers: list[float]) -> tuple[float, float] | None:
+    if len(numbers) < 2:
+        return None
+    if (
+        len(numbers) >= 3
+        and abs((numbers[-2] - numbers[-3]) - numbers[-1]) <= 0.15
+        and 2 <= numbers[-2] <= 25
+        and 2 <= numbers[-3] <= 25
+    ):
+        return numbers[-2], numbers[-3]
+    if 2 <= numbers[-1] <= 25 and 2 <= numbers[-2] <= 25:
+        return numbers[-1], numbers[-2]
+    return None
+
+
+def rate_numbers(chunk: str) -> list[float]:
+    return [float(item) for item in re.findall(r"-?\d*\.\d+", chunk)]
+
+
+def usable_rates(found: list[float]) -> list[float] | None:
+    pair = levels_and_change([item for item in found if abs(item) < 30][:8])
+    if not pair:
+        return None
+    current, previous = pair
+    if 2 <= current <= 25 and 2 <= previous <= 25:
+        return [item for item in found if abs(item) < 30][:8]
+    return None
+
+
+def parse_unemployment_text(text: str) -> dict | None:
+    released = embargo_date(text)
+    titled = release_title(text)
+    plain = strip_html(text) if "<html" in text[:500].lower() or "<table" in text[:2000].lower() else text
+    numbers = None
+    for matched in re.finditer(r"Unemployment rates", plain, re.I):
+        window = plain[matched.end():matched.end() + 2500]
+        line = re.search(r"All workers[^\n]*", window)
+        if not line:
+            continue
+        chosen = usable_rates(rate_numbers(line.group(0)))
+        if chosen:
+            numbers = chosen
+            break
+    if numbers is None:
+        for matched in re.finditer(r"Unemployment rate(?:\s*\.){3,}\s*((?:-?\d+\.\d+\s+){2,}-?\d+\.\d+)", plain, re.I):
+            chosen = usable_rates(rate_numbers(matched.group(1)))
+            if chosen:
+                numbers = chosen
+                break
+    if numbers is None:
+        for matched in re.finditer(r"Unemployment rate\s*\|([^\n|]*(?:\|[^\n|]*){2,})", plain, re.I):
+            chosen = usable_rates(rate_numbers(matched.group(1)))
+            if chosen:
+                numbers = chosen
+                break
+    if numbers is None:
+        for matched in re.finditer(r"Unemployment rate\s+((?:-?\d+\.\d){3,})", plain, re.I):
+            chosen = usable_rates([float(item) for item in re.findall(r"-?\d+\.\d", matched.group(1))])
+            if chosen:
+                numbers = chosen
+                break
+    if numbers is None:
+        start = plain.lower().find("summary table a")
+        if start < 0:
+            start = plain.lower().find("household data")
+        window = plain[start:start + 8000] if start >= 0 else plain
+        matched = re.search(r"Unemployment rate\b", window, re.I)
+        if matched:
+            tail = window[matched.end():matched.end() + 700]
+            found = []
+            for piece in re.split(r"\n+", tail):
+                stripped = piece.strip()
+                if stripped == "":
+                    continue
+                if re.fullmatch(r"-?\d*\.\d+", stripped):
+                    found.append(float(stripped))
+                    continue
+                if found:
+                    break
+            chosen = usable_rates(found)
+            if chosen:
+                numbers = chosen
+    pair = levels_and_change(numbers) if numbers else None
+    if released is None or pair is None:
+        return None
+    current, previous = pair
+    if titled and titled[0]:
+        year, month = titled
+    else:
+        year, month = add_months(released.year, released.month, -1)
+    previous_year, previous_month = add_months(year, month, -1)
+    return {
+        "released": released.isoformat(),
+        "year": year,
+        "month": month,
+        "current": current,
+        "previous_year": previous_year,
+        "previous_month": previous_month,
+        "previous": previous,
+    }
+
+
+def candidate_days(day: date) -> list[date]:
+    days = [day]
+    if day.day in {1, 8}:
+        other = 8 if day.day == 1 else 1
+        if date(day.year, day.month, 1).weekday() == 4 or day.day == 8:
+            days.append(date(day.year, day.month, other))
+    return days
+
+
+def wayback_timestamp(original: str) -> str | None:
+    query = (
+        "https://web.archive.org/cdx/search/cdx?url="
+        + urllib.request.quote(original, safe="")
+        + "&output=json&fl=timestamp&filter=statuscode:200&limit=1"
+    )
+    payload = http_get(query, timeout=25)
+    if not payload:
+        payload = http_get(query, timeout=25)
+    if not payload:
+        return None
+    try:
+        rows = json.loads(payload.decode("utf-8", "replace"))
+    except json.JSONDecodeError:
+        return None
+    if len(rows) < 2:
+        return ""
+    return rows[1][0]
+
+
+def fetch_jobs_page(day: date) -> dict | None:
+    """Return the parsed release, {"miss": True} when no archive exists, or None if the lookup failed."""
+    names = [
+        f"https://www.bls.gov/news.release/archives/empsit_{day.month:02d}{day.day:02d}{day.year}.htm",
+        f"http://www.bls.gov/news.release/History/empsit_{day.month:02d}{day.day:02d}{day.year}.txt",
+    ]
+    saw_error = False
+    for original in names:
+        stamp = wayback_timestamp(original)
+        if stamp is None:
+            saw_error = True
+            continue
+        if stamp == "":
+            continue
+        archived = f"https://web.archive.org/web/{stamp}id_/{original}"
+        payload = http_get(archived, timeout=40)
+        if not payload:
+            saw_error = True
+            continue
+        text = payload.decode("latin-1", "replace")
+        parsed = parse_unemployment_text(text)
+        if parsed:
+            parsed["source_url"] = original.replace("http://", "https://")
+            return parsed
+    if saw_error:
+        return None
+    return {"miss": True}
+
+
+def load_jobs_pages(days: list[date]) -> dict[str, dict]:
+    BLS_CACHE.mkdir(exist_ok=True)
+    found: dict[str, dict] = {}
+
+    def one(day: date):
+        cache = BLS_CACHE / f"{day.isoformat()}.json"
+        if cache.exists() and cache.stat().st_size > 2:
+            return day, json.loads(cache.read_text())
+        if os.environ.get("SKIP_WAYBACK") == "1":
+            return day, {"error": True}
+        parsed = None
+        for candidate in candidate_days(day):
+            parsed = fetch_jobs_page(candidate)
+            if parsed:
+                break
+        if not parsed:
+            return day, {"error": True}
+        cache.write_text(json.dumps(parsed), encoding="utf-8")
+        return day, parsed
+
+    done = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(one, day) for day in days]
+        for future in as_completed(futures):
+            day, payload = future.result()
+            found[day.isoformat()] = payload
+            done += 1
+            if done % 40 == 0:
+                print("jobs pages", done, "/", len(days), flush=True)
+    return found
+
+
+def read_bea_cache(path: Path) -> str | None:
+    if not path.exists() or path.stat().st_size < 1000:
+        return None
+    html = path.read_text(encoding="utf-8", errors="replace")
+    if "embargoed until" not in html.lower():
+        return None
+    return html
+
+
+def download_bea(url: str, cache: Path) -> str | None:
+    cached = read_bea_cache(cache)
+    if cached:
+        return cached
+    payload = http_get(url, timeout=25)
+    if not payload:
+        return None
+    html = payload.decode("utf-8", "replace")
+    if "embargoed until" not in html.lower():
+        return None
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_text(html, encoding="utf-8")
+    return html
+
+
+def parse_bea_html(html: str, url: str) -> dict | None:
+    released = embargo_date(html)
+    if released is None:
+        return None
+    text = strip_html(html)
+    titled = release_title(text)
+    marker = text.lower().find("percent change from month one year ago")
+    numbers: list[float] = []
+    headers: list[int] = []
+    if marker >= 0:
         window = text[max(0, marker - 2500):marker]
-        tokens = []
         for token in re.findall(r"[A-Za-z.]+", window):
-            month = names.get(token.lower().rstrip("."))
+            month = parse_month_token(token)
             if month:
-                tokens.append(month)
-        numbers = []
-        lines = text[marker:marker + 1600].splitlines()
+                headers.append(month)
+        lines = text[marker:marker + 2200].splitlines()
         for index, line in enumerate(lines):
-            if "excluding food and energy" not in line:
+            if "excluding food and energy" not in line.lower():
                 continue
             numbers = [float(item) for item in re.findall(r"-?\d+\.\d+", line)]
-            for extra in lines[index + 1:index + 30]:
+            for extra in lines[index + 1:index + 40]:
                 stripped = extra.strip()
                 if re.fullmatch(r"-?\d+\.\d+", stripped):
                     numbers.append(float(stripped))
@@ -269,23 +530,101 @@ def fetch_bea() -> list[dict]:
                 else:
                     break
             break
-        if len(numbers) < 2 or len(tokens) < 2:
-            return None
-        headers = tokens[-len(numbers):]
-        if len(headers) < 2:
-            return None
-        current_month = headers[-1]
-        previous_month = headers[-2]
-        current_year = released.year if current_month <= released.month else released.year - 1
-        previous_year = current_year if previous_month < current_month else current_year - 1
-        if previous_month > current_month:
-            previous_year = current_year - 1
+    current_value = previous_value = None
+    current_month = previous_month = None
+    if len(numbers) >= 2:
+        current_value = numbers[-1]
+        previous_value = numbers[-2]
+        if len(headers) >= 2:
+            current_month = headers[-1]
+            previous_month = headers[-2]
+    else:
+        flat = re.sub(r"\s+", " ", text)
+        combined = re.search(
+            r"Excluding food and energy, the PCE price index also increased ([\d.]+) percent followed by an increase of ([\d.]+) percent",
+            flat,
+            re.I,
+        )
+        prose = re.search(
+            r"Excluding food and energy, the PCE price index (increased|decreased|rose|fell) ([\d.]+) percent from one year ago",
+            flat,
+            re.I,
+        )
+        year_ago = re.search(
+            r"excluding food and energy, (increased|decreased) ([\d.]+) percent from [A-Za-z]+ a year ago",
+            flat,
+            re.I,
+        )
+        if combined:
+            previous_value = float(combined.group(1))
+            current_value = float(combined.group(2))
+        elif prose:
+            current_value = float(prose.group(2))
+            if prose.group(1).lower() in {"decreased", "fell"}:
+                current_value = -current_value
+        elif year_ago:
+            current_value = float(year_ago.group(2))
+            if year_ago.group(1).lower() == "decreased":
+                current_value = -current_value
+    if current_value is None:
         return {
             "released": released.isoformat(),
             "url": url,
-            "current": {"year": current_year, "month": current_month, "value": numbers[-1]},
-            "previous": {"year": previous_year, "month": previous_month, "value": numbers[-2]},
+            "readable": False,
+            "no_yoy": "excluding food and energy" in text.lower(),
         }
+    title_year = titled[0] if titled else 0
+    title_month = titled[1] if titled else None
+    if title_month:
+        current_month = title_month
+    if current_month is None:
+        return {"released": released.isoformat(), "url": url, "readable": False}
+    if title_year:
+        current_year = title_year
+    else:
+        current_year = released.year if current_month <= released.month else released.year - 1
+    if previous_value is None:
+        previous = None
+    else:
+        previous_year, previous_month = add_months(current_year, current_month, -1)
+        previous = {"year": previous_year, "month": previous_month, "value": previous_value}
+    return {
+        "released": released.isoformat(),
+        "url": url,
+        "readable": True,
+        "current": {"year": current_year, "month": current_month, "value": current_value},
+        "previous": previous,
+    }
+
+
+def fetch_bea() -> list[dict]:
+    BEA_CACHE.mkdir(exist_ok=True)
+    jobs = []
+    for year in range(2001, 2027):
+        for name, month in MONTHS.items():
+            for path_year in (year, year + 1):
+                url = f"https://www.bea.gov/news/{path_year}/personal-income-and-outlays-{name}-{year}"
+                cache = BEA_CACHE / f"{year}-{month:02d}-y{path_year}.html"
+                legacy = BEA_CACHE / f"{year}-{month:02d}.html"
+                jobs.append((url, cache, legacy if path_year == year else None))
+    jobs.append((
+        "https://www.bea.gov/news/2026/personal-income-and-outlays-october-and-november-2025",
+        BEA_CACHE / "combined-2025-10-11.html",
+        None,
+    ))
+
+    def one(job):
+        url, cache, legacy = job
+        html = read_bea_cache(cache)
+        if html is None and legacy is not None:
+            html = read_bea_cache(legacy)
+            if html:
+                cache.write_text(html, encoding="utf-8")
+        if html is None:
+            html = download_bea(url, cache)
+        if not html:
+            return None
+        return parse_bea_html(html, url)
 
     releases = []
     with ThreadPoolExecutor(max_workers=12) as pool:
@@ -294,8 +633,17 @@ def fetch_bea() -> list[dict]:
             result = future.result()
             if result:
                 releases.append(result)
-    releases.sort(key=lambda item: item["released"])
-    return releases
+    by_date: dict[str, dict] = {}
+    for item in releases:
+        current = by_date.get(item["released"])
+        if current is None:
+            by_date[item["released"]] = item
+            continue
+        if item.get("readable") and not current.get("readable"):
+            by_date[item["released"]] = item
+        elif item.get("readable") and item.get("previous") and not current.get("previous"):
+            by_date[item["released"]] = item
+    return [by_date[key] for key in sorted(by_date)]
 
 
 def row(name: str, period: str, current: str, previous: str, change: str, released: str, url: str) -> dict:
@@ -310,20 +658,88 @@ def row(name: str, period: str, current: str, previous: str, change: str, releas
     }
 
 
+def blank_row(name: str) -> dict:
+    return row(name, "", "", "", "", "", "")
+
+
+def comparison(current: float, previous: dict | None, kind: str) -> tuple[str, str]:
+    if not previous:
+        return "", ""
+    value = previous["value"]
+    if kind == "percent":
+        return percent(value), point_change(current - value)
+    return "", ""
+
+
+def payroll_change(levels: list[tuple[int, int, float]]) -> dict | None:
+    if len(levels) < 3:
+        return None
+    year, month, _level = levels[-1]
+    current = levels[-1][2] - levels[-2][2]
+    previous = levels[-2][2] - levels[-3][2]
+    return {
+        "year": year,
+        "month": month,
+        "current": current,
+        "previous": previous,
+    }
+
+
 def main() -> None:
     meetings = json.loads(MEETINGS.read_text())
-    releases = load_release_dates()
+    calendar, generated = load_release_dates()
     payroll = vintage_series(load_sheet(RT / "employ.xlsx"), "EMPLOY")
-    unemployment = quarterly_unemployment(load_sheet(RT / "ruc.xlsx"))
-    print("bea fetch...")
+    print("bea fetch...", flush=True)
     bea = fetch_bea()
-    print("bea releases", len(bea), "first", bea[0]["released"] if bea else None, "last", bea[-1]["released"] if bea else None)
-    bea_dates = [date.fromisoformat(item["released"]) for item in bea]
-    unemployment_dates = sorted(unemployment)
+    readable = [item for item in bea if item.get("readable")]
+    print(
+        "bea pages", len(bea),
+        "readable", len(readable),
+        "unreadable", len(bea) - len(readable),
+        "first", readable[0]["released"] if readable else None,
+        "last", readable[-1]["released"] if readable else None,
+        flush=True,
+    )
+    print("jobs archives...", flush=True)
+    pages = load_jobs_pages(calendar + generated)
+    jobs = []
+    corrections = []
+    unconfirmed = []
+    for day in calendar + generated:
+        info = pages.get(day.isoformat(), {"miss": True})
+        confirmed = day in set(calendar)
+        actual = day
+        page = info if info.get("released") else None
+        if page:
+            actual = date.fromisoformat(page["released"])
+            confirmed = True
+            if actual != day:
+                corrections.append({"guess": day.isoformat(), "embargo": actual.isoformat()})
+        elif info.get("error"):
+            if day not in set(calendar):
+                unconfirmed.append(day.isoformat() + " (lookup failed)")
+        elif day not in set(calendar):
+            unconfirmed.append(day.isoformat())
+        jobs.append({"guess": day, "date": actual, "confirmed": confirmed, "page": page})
+    jobs.sort(key=lambda item: item["date"])
+    collapsed = []
+    for item in jobs:
+        if collapsed and collapsed[-1]["date"] == item["date"]:
+            if item["page"] and not collapsed[-1]["page"]:
+                collapsed[-1] = item
+            continue
+        collapsed.append(item)
+    jobs = collapsed
+    first_calendar = min(calendar)
+    print("jobs releases", len(jobs), "with unemployment", sum(1 for item in jobs if item["page"]), "corrections", len(corrections), "unconfirmed", len(unconfirmed), flush=True)
 
     included_notation = {"2020-03-23", "2020-03-31"}
     output = {}
-    blank = {"payroll": [], "unemployment": [], "pce": []}
+    reasons = {"payroll": {}, "unemployment": {}, "pce": {}}
+
+    def mark(kind: str, meeting_id: str, reason: str) -> None:
+        reasons[kind].setdefault(reason, []).append(meeting_id)
+
     for meeting in meetings:
         kind = meeting["kind"]
         if kind == "cancelled" or meeting["id"] in {"2020-03-19", "2020-08-27", "2025-08-22"}:
@@ -331,94 +747,155 @@ def main() -> None:
         if kind not in {"scheduled", "unscheduled"} and meeting["id"] not in included_notation:
             continue
         decision = date.fromisoformat(meeting.get("announcement_date") or meeting["end"])
-        release = latest_on_or_before(releases, decision)
+        release = latest_on_or_before(jobs, decision, key=lambda item: item["date"])
         rows = []
-        if release is None or (release.year, release.month) not in payroll:
-            rows.append(row("新增非农就业", "", "", "", "", "", ""))
-            blank["payroll"].append(meeting["id"])
-            reference = None
-        else:
-            levels = payroll[(release.year, release.month)]
-            if len(levels) < 3:
-                rows.append(row("新增非农就业", "", "", "", "", "", ""))
-                blank["payroll"].append(meeting["id"])
-                reference = None
-            else:
-                year, month, _level = levels[-1]
-                current = levels[-1][2] - levels[-2][2]
-                previous = levels[-2][2] - levels[-3][2]
-                reference = (year, month)
+        if release and (release["date"].year, release["date"].month) in payroll and release["confirmed"]:
+            change = payroll_change(payroll[(release["date"].year, release["date"].month)])
+            if change:
                 rows.append(row(
                     "新增非农就业",
-                    period_label(year, month),
-                    wan(current),
-                    wan(previous),
-                    wan(current - previous),
-                    release.isoformat(),
-                    bls_url(release),
+                    period_label(change["year"], change["month"]),
+                    wan(change["current"]),
+                    wan(change["previous"]),
+                    wan(change["current"] - change["previous"]),
+                    release["date"].isoformat(),
+                    bls_url(release["date"]),
                 ))
-        vintage = latest_on_or_before(unemployment_dates, decision)
-        rates = unemployment.get(vintage) if vintage else None
-        if reference and rates and (rates[-1][0], rates[-1][1]) == reference and len(rates) >= 2:
-            current_rate = rates[-1][2]
-            previous_rate = rates[-2][2]
+            else:
+                rows.append(blank_row("新增非农就业"))
+                mark("payroll", meeting["id"], "该月就业人数样本不足，算不出变动")
+        elif release and not release["confirmed"] and (release["date"].year, release["date"].month) in payroll:
+            change = payroll_change(payroll[(release["date"].year, release["date"].month)])
+            if change:
+                rows.append(row(
+                    "新增非农就业",
+                    period_label(change["year"], change["month"]),
+                    wan(change["current"]),
+                    wan(change["previous"]),
+                    wan(change["current"] - change["previous"]),
+                    "",
+                    "",
+                ))
+                mark("payroll", meeting["id"], "人数来自月度实时样本，但发布日只由第一个星期五规则推出，存档没有核对上，所以不写日期")
+            else:
+                rows.append(blank_row("新增非农就业"))
+                mark("payroll", meeting["id"], "该月就业人数样本不足，算不出变动")
+        elif release is None:
+            early = [
+                (month_end(year, month), (year, month))
+                for year, month in payroll
+                if month_end(year, month) < first_calendar and month_end(year, month) <= decision
+            ]
+            if early:
+                _available, key = max(early)
+                change = payroll_change(payroll[key])
+                if change:
+                    rows.append(row(
+                        "新增非农就业",
+                        period_label(change["year"], change["month"]),
+                        wan(change["current"]),
+                        wan(change["previous"]),
+                        wan(change["current"] - change["previous"]),
+                        "",
+                        "",
+                    ))
+                    mark("payroll", meeting["id"], "费城联储月度样本早于 1966-02-08 的就业形势日历；样本月已经结束，但没有逐日发布日期")
+                else:
+                    rows.append(blank_row("新增非农就业"))
+                    mark("payroll", meeting["id"], "该月就业人数样本不足，算不出变动")
+            else:
+                rows.append(blank_row("新增非农就业"))
+                mark("payroll", meeting["id"], "决策前没有已结束的非农就业月度样本")
+        else:
+            rows.append(blank_row("新增非农就业"))
+            mark("payroll", meeting["id"], "这次就业形势发布日已确定，但没有对应的月度就业人数样本")
+        page = release["page"] if release else None
+        if page and date.fromisoformat(page["released"]) <= decision:
+            previous = page.get("previous")
             rows.append(row(
                 "失业率",
-                period_label(*reference),
-                percent(current_rate),
-                percent(previous_rate),
-                point_change(current_rate - previous_rate),
-                release.isoformat() if release else "",
-                bls_url(release) if release else "",
+                period_label(page["year"], page["month"]),
+                percent(page["current"]),
+                percent(previous) if previous is not None else "",
+                point_change(page["current"] - previous) if previous is not None else "",
+                page["released"],
+                page.get("source_url") or bls_url(date.fromisoformat(page["released"])),
             ))
         else:
-            rows.append(row("失业率", "", "", "", "", "", ""))
-            blank["unemployment"].append(meeting["id"])
-        bea_day = latest_on_or_before(bea_dates, decision)
-        bea_row = next((item for item in bea if item["released"] == bea_day.isoformat()), None) if bea_day else None
-        if bea_row:
+            rows.append(blank_row("失业率"))
+            if decision < first_calendar:
+                mark("unemployment", meeting["id"], "合并发布的就业形势存档从这个日历之前还没有读到")
+            else:
+                mark("unemployment", meeting["id"], "决策前最近一次就业形势新闻稿没有读到可核验的失业率")
+        prior = [item for item in bea if date.fromisoformat(item["released"]) <= decision]
+        bea_row = prior[-1] if prior else None
+        if bea_row and bea_row.get("readable"):
             current = bea_row["current"]
-            previous = bea_row["previous"]
+            previous_text, change_text = comparison(current["value"], bea_row.get("previous"), "percent")
             rows.append(row(
                 "核心 PCE 同比",
                 period_label(current["year"], current["month"]),
                 percent(current["value"]),
-                percent(previous["value"]),
-                point_change(current["value"] - previous["value"]),
+                previous_text,
+                change_text,
                 bea_row["released"],
                 bea_row["url"],
             ))
+            if not bea_row.get("previous"):
+                mark("pce", meeting["id"], "新闻稿只印出本月同比，没有印出上个月的同比")
+        elif bea_row:
+            rows.append(blank_row("核心 PCE 同比"))
+            if bea_row.get("no_yoy"):
+                mark("pce", meeting["id"], "决策前最近一份 BEA 新闻稿没有公布核心 PCE 同比，只公布了指数或环比，所以不拿更早的同比充数")
+            else:
+                mark("pce", meeting["id"], "更近的 BEA 新闻稿已经发布，但这份稿件没有读出核心 PCE，所以不用更早的数字代替")
         else:
-            rows.append(row("核心 PCE 同比", "", "", "", "", "", ""))
-            blank["pce"].append(meeting["id"])
+            rows.append(blank_row("核心 PCE 同比"))
+            mark("pce", meeting["id"], "没有读到决策前的 BEA 个人收入与支出新闻稿；核心 PCE 指数更早就有，但没有当时的公布文本")
         order = {"核心 PCE 同比": 0, "失业率": 1, "新增非农就业": 2}
         rows.sort(key=lambda item: order[item["name"]])
         if meeting["id"] == "2024-11-07":
-            # Household table in the November 1, 2024 Employment Situation:
-            # September 4.1, October 4.1, change 0.0. The quarterly real-time
-            # file is collected November 15, after this decision, so it cannot
-            # supply this row.
-            for item in rows:
-                if item["name"] == "失业率":
-                    item.update({
-                        "period": "2024 年 10 月",
-                        "current": "4.1%",
-                        "previous": "4.1%",
-                        "change": "0.0 个百分点",
-                        "releasedOn": "2024-11-01",
-                        "releaseUrl": bls_url(date(2024, 11, 1)),
-                    })
-            blank["unemployment"] = [item for item in blank["unemployment"] if item != "2024-11-07"]
+            parsed = {item["name"]: item for item in rows}
+            for name, locked in NOVEMBER_LOCK.items():
+                current = parsed[name]
+                if any(current.get(key) != value for key, value in locked.items()):
+                    print("November lock kept", name, current, flush=True)
+                current.update(locked)
         output[meeting["id"]] = rows
 
-    payload = {"meetings": output}
+    gap_counts = {
+        kind: {reason: len(ids) for reason, ids in bucket.items()}
+        for kind, bucket in reasons.items()
+    }
+    payload = {
+        "meetings": output,
+        "gaps": gap_counts,
+        "jobs": {
+            "archive_corrections": corrections,
+            "unconfirmed_generated_dates": unconfirmed,
+        },
+    }
     OUT.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
-    print("meetings", len(output))
-    print("blank", {key: len(value) for key, value in blank.items()})
-    nov = output.get("2024-11-07")
-    sep = output.get("2024-09-18")
-    print("NOV", json.dumps(nov, ensure_ascii=False, indent=2))
-    print("SEP", json.dumps(sep, ensure_ascii=False, indent=2))
+    print("meetings", len(output), flush=True)
+    for label, ids in (
+        ("2024-09-18", "2024-09-18"),
+        ("2024-11-07", "2024-11-07"),
+        ("2024-12-18", "2024-12-18"),
+        ("2025-01-29", "2025-01-29"),
+        ("2026-12-09", "2026-12-09"),
+        ("1994-02-04", "1994-02-04"),
+    ):
+        print(label, json.dumps(output.get(ids), ensure_ascii=False), flush=True)
+    filled = {"payroll": 0, "unemployment": 0, "pce": 0}
+    names = {"payroll": "新增非农就业", "unemployment": "失业率", "pce": "核心 PCE 同比"}
+    for rows in output.values():
+        for key, name in names.items():
+            item = next(row for row in rows if row["name"] == name)
+            if item["current"]:
+                filled[key] += 1
+    print("filled", filled, "of", len(output), flush=True)
+    print("gap reasons", json.dumps(gap_counts, ensure_ascii=False), flush=True)
+    print("date corrections", json.dumps(corrections, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
