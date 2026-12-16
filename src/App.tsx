@@ -3,27 +3,29 @@ import type { ECharts } from "echarts";
 import { MeetingDrawer, type MacroRow } from "./components/MeetingDrawer";
 import { MeetingList } from "./components/MeetingList";
 import { RateChart, type PlotPoint } from "./components/RateChart";
-import { decisionText, formatLevel, formatNumber, kindLabel } from "./lib/format";
+import { decisionSentence, formatNumber } from "./lib/format";
 import { loadJson } from "./lib/load";
 import { addYears } from "./lib/time";
 import { buildSearch, formatMetricToken, parseMetricToken, parseView } from "./lib/urlState";
-import { indexPoints, monthReading, onOrBefore } from "./lib/lookup";
+import { indexPoints, levelOn, monthReading, onOrBefore } from "./lib/lookup";
+import { buildPlotLayers, formatEventFlags, parseEventFlags } from "./lib/eventFlags";
+import { briefMarkdown, buildBrief } from "./lib/brief";
 import { buildCycles, cycleWindow } from "./lib/cycles";
 import { measureSpan } from "./lib/measure";
 import { allowedTransforms, levelChange, percentChange, trailingMean, transformLabel } from "./lib/transforms";
-import { meetingMarkdown, observationsInWindow, toCsv } from "./lib/exportData";
-import { PRESET_TEMPLATES, applyTemplate, loadTemplates, saveTemplates, type ResearchTemplate } from "./lib/templates";
+import { observationsInWindow, toCsv } from "./lib/exportData";
+import { isIsoDate } from "./lib/urlState";
+import { PRESET_TEMPLATES, applyTemplate, loadTemplates, type ResearchTemplate } from "./lib/templates";
 import type {
   Bundle,
   DocTab,
-  EventMode,
   FedFundsFile,
   IndicatorSeries,
   Meeting,
   MeetingDocument,
   MetricAxis,
-  PolicyEvent,
   RateFreq,
+  TargetPayload,
   ViewState,
 } from "./types";
 
@@ -52,12 +54,14 @@ export function App() {
   const [measuring, setMeasuring] = useState(false);
   const [measureEnds, setMeasureEnds] = useState<string[]>([]);
   const [templates, setTemplates] = useState<ResearchTemplate[]>([]);
-  const [templateName, setTemplateName] = useState("");
   const [highlight, setHighlight] = useState<{ doc: string; paragraph: number | null; quote: string } | null>(null);
   const [cycleId, setCycleId] = useState<string | null>(null);
   const [chart, setChart] = useState<ECharts | null>(null);
   const fallbackRef = useRef<ViewState | null>(null);
+  const viewRef = useRef<ViewState | null>(null);
+  const homeRef = useRef<{ from: string; to: string } | null>(null);
   const dragRef = useRef({ active: false, timer: 0 });
+  viewRef.current = view;
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -80,7 +84,7 @@ export function App() {
       const fallback: ViewState = {
         from: domain.from,
         to: domain.to,
-        events: "turns",
+        events: "both",
         layers: DEFAULT_LAYERS,
         metrics: DEFAULT_METRICS.filter((id) => catalog.some((item) => item.id === id)),
         collapsed: [],
@@ -89,6 +93,7 @@ export function App() {
         rateFreq: "monthly",
         tab: "summary",
         chairs: true,
+        yZero: false,
       };
       fallbackRef.current = fallback;
       setView(sanitize(parseView(window.location.search, fallback), catalog));
@@ -102,6 +107,9 @@ export function App() {
 
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => { setTemplates(loadTemplates()); }, []);
+  useEffect(() => {
+    if (view && !homeRef.current) homeRef.current = { from: view.from, to: view.to };
+  }, [view]);
 
   useEffect(() => {
     const onPop = () => {
@@ -134,6 +142,10 @@ export function App() {
   }, [bundle, wantedIds, series]);
 
   const commit = useCallback((next: ViewState, mode: "push" | "replace" = "push") => {
+    const previous = viewRef.current;
+    if (!previous || previous.from !== next.from || previous.to !== next.to) {
+      homeRef.current = { from: next.from, to: next.to };
+    }
     const url = `${window.location.pathname}?${buildSearch(next)}`;
     if (mode === "push") window.history.pushState(null, "", url);
     else window.history.replaceState(null, "", url);
@@ -141,18 +153,18 @@ export function App() {
   }, []);
 
   const onRange = useCallback((from: string, to: string) => {
-    setView((current) => {
-      if (!current) return current;
-      const next = { ...current, from, to };
-      const mode = dragRef.current.active ? "replace" : "push";
-      dragRef.current.active = true;
-      window.clearTimeout(dragRef.current.timer);
-      dragRef.current.timer = window.setTimeout(() => { dragRef.current.active = false; }, 500);
-      const url = `${window.location.pathname}?${buildSearch(next)}`;
-      if (mode === "push") window.history.pushState(null, "", url);
-      else window.history.replaceState(null, "", url);
-      return next;
-    });
+    const current = viewRef.current;
+    if (!current || !isIsoDate(from) || !isIsoDate(to) || from > to) return;
+    if (current.from === from && current.to === to) return;
+    const next = { ...current, from, to };
+    const mode = dragRef.current.active ? "replace" : "push";
+    dragRef.current.active = true;
+    window.clearTimeout(dragRef.current.timer);
+    dragRef.current.timer = window.setTimeout(() => { dragRef.current.active = false; }, 500);
+    const url = `${window.location.pathname}?${buildSearch(next)}`;
+    if (mode === "push") window.history.pushState(null, "", url);
+    else window.history.replaceState(null, "", url);
+    setView(next);
   }, []);
 
   useEffect(() => {
@@ -247,7 +259,9 @@ export function App() {
   const selectedMeeting = view.meeting ? meetingById.get(view.meeting) || null : null;
   const selectedEvent = view.event ? bundle.events.find((item) => item.id === view.event) || null : null;
   const selectedDate = selectedMeeting?.end || selectedEvent?.date || null;
-  const plot = plotPoints(bundle.events, bundle.meetings, view.events);
+  const flags = parseEventFlags(view.events, "both");
+  const plot = buildPlotLayers(bundle.events, bundle.meetings, flags);
+  const listedMeetings = bundle.meetings.map((meeting) => fillHold(meeting, bundle.target));
   const visibleMeetings = bundle.meetings.filter((meeting) => meeting.end >= view.from && meeting.start <= view.to && meeting.kind !== "cancelled");
   const meetingIndex = visibleMeetings.findIndex((meeting) => meeting.id === view.meeting);
   const cycles = buildCycles(bundle.events);
@@ -257,6 +271,15 @@ export function App() {
     ? measureSpan(bundle.events, measureEnds[0], measureEnds[1], showMonthly ? fedIndex : indexPoints(bundle.dff), showMonthly ? "monthly" : "daily", bundle.dff)
     : null;
   const macro = selectedMeeting ? macroRows(selectedMeeting, bundle.meetings, series) : [];
+  const brief = selectedMeeting ? buildBrief(fillHold(selectedMeeting, bundle.target), doc, {
+    updated: "2026-12-16",
+    monthRate: fed ? `会议所在月有效利率月均 ${monthText(fedIndex, selectedMeeting.end)}。这是全月平均值，含会后数据，不能作为会前依据。` : null,
+    minutesUnpublished: selectedMeeting.minutes_status === "unpublished",
+  }) : null;
+  const turnDates = bundle.events
+    .filter((event) => event.kind === "action" && event.cycle_tags.some((tag) => tag.id === "cycle_first" || tag.id === "cycle_last" || tag.id === "latest"))
+    .map((event) => event.meeting_id || event.id);
+  const turnIndex = selectedMeeting ? turnDates.indexOf(selectedMeeting.id) : -1;
   const linkedMinutes = selectedMeeting?.minutes_note
     ? bundle.meetings.find((item) => item.id !== selectedMeeting.id && selectedMeeting.minutes_note?.includes(String(Number(item.end.slice(8, 10)))) && item.end.slice(0, 7) === selectedMeeting.end.slice(0, 7) && item.has_minutes_text)?.id || null
     : null;
@@ -310,7 +333,7 @@ export function App() {
           <strong>{selectedMeeting.end} 历史读数</strong>
           <span>月均 {monthText(fedIndex, selectedMeeting.end)} · 全月统计，含会后数据</span>
           <span>日度 {dailyText(bundle.dff, selectedMeeting.announcement_date || selectedMeeting.end)}</span>
-          <span>{decisionText(selectedMeeting.decision, selectedMeeting.delta_bp, selectedMeeting.decision_status)} · 生效 {selectedMeeting.effective_date || "暂无"}</span>
+          <span>{decisionSentence(fillHold(selectedMeeting, bundle.target).decision, selectedMeeting.delta_bp, fillHold(selectedMeeting, bundle.target).before, fillHold(selectedMeeting, bundle.target).after, selectedMeeting.decision_status)} · 生效 {selectedMeeting.effective_date || "暂无"}</span>
         </section>
       )}
       <div className="chart-title">
@@ -364,12 +387,13 @@ export function App() {
         <button type="button" onClick={() => { resetCycle(); restore(); }}>恢复默认</button>
         <div className="group" role="group" aria-label="事件层">
           {([
-            ["turns", "仅拐点"],
-            ["actions", "全部调息"],
-            ["meetings", "全部会议"],
-            ["off", "隐藏"],
-          ] as Array<[EventMode, string]>).map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={view.events === id} data-testid={`mode-${id}`} onClick={() => commit({ ...view, events: id })}>{label}</button>
+            ["turns", "周期拐点", "mode-turns"],
+            ["meetings", "议息会议", "mode-meetings"],
+            ["actions", "全部调息", "mode-actions"],
+            ["notation", "书面表决", "mode-notation"],
+            ["other", "非利率公告", "mode-other"],
+          ] as Array<[keyof typeof flags, string, string]>).map(([id, label, testId]) => (
+            <button key={id} type="button" aria-pressed={flags[id]} data-testid={testId} onClick={() => commit({ ...view, events: formatEventFlags({ ...flags, [id]: !flags[id] }) })}>{label}</button>
           ))}
         </div>
         <div className="group" role="group" aria-label="图层">
@@ -384,10 +408,10 @@ export function App() {
           ))}
           <button type="button" aria-pressed={view.chairs} onClick={() => commit({ ...view, chairs: !view.chairs })}>主席</button>
         </div>
-        <button type="button" aria-pressed={measuring} onClick={() => { setMeasuring((value) => !value); setMeasureEnds([]); }}>测量</button>
+        <button type="button" aria-pressed={measuring} data-testid="measure-toggle" onClick={() => { setMeasuring((value) => !value); if (measuring) return; setMeasureEnds([]); }}>{measuring ? "结束测量" : "测量"}</button>
         <button type="button" onClick={() => downloadPng(chart, view, monthlyEnd, bundle.meta.as_of)}>导出 PNG</button>
         <button type="button" onClick={() => downloadText("view.csv", csvFor(view, effr, showMonthly, indicators))}>导出 CSV</button>
-        <button type="button" onClick={() => selectedMeeting && downloadText(`${selectedMeeting.id}.md`, meetingMarkdown(selectedMeeting, doc))}>导出总结</button>
+        <button type="button" onClick={() => selectedMeeting && brief && downloadText(`${selectedMeeting.id}.md`, briefMarkdown(selectedMeeting, brief))}>导出总结</button>
       </div>
       <div className="metric-bar">
         {view.metrics.map((token, index) => {
@@ -421,7 +445,7 @@ export function App() {
             </span>
           );
         })}
-        <AddMetric view={view} bundle={bundle} commit={commit} setNotice={setNotice} />
+        <AddMetric view={view} bundle={bundle} commit={commit} setNotice={setNotice} templates={templates} />
       </div>
       {notice && <p className="status">{notice}</p>}
       {measure && (
@@ -447,7 +471,9 @@ export function App() {
         recessions={bundle.recessions}
         chairs={bundle.chairs}
         showChairs={view.chairs}
-        events={plot}
+        turns={plot.turns}
+        meetings={plot.meetings}
+        actions={plot.actions}
         indicators={indicators}
         collapsed={view.collapsed}
         from={view.from}
@@ -457,34 +483,35 @@ export function App() {
         layers={view.layers}
         selectedDate={selectedDate}
         measuring={measuring}
+        yZero={view.yZero}
         onRange={onRange}
+        onReset={() => {
+          const home = homeRef.current;
+          if (!home) return;
+          commit({ ...view, from: home.from, to: home.to });
+        }}
+        onYZero={(yZero) => commit({ ...view, yZero }, "replace")}
+        onInspectMonth={(month) => {
+          const [year, monthIndex] = month.split("-").map(Number);
+          const end = new Date(Date.UTC(year, monthIndex, 0, 12));
+          const to = `${end.getUTCFullYear()}-${String(end.getUTCMonth() + 1).padStart(2, "0")}-${String(end.getUTCDate()).padStart(2, "0")}`;
+          commit({ ...view, rateFreq: "daily", from: `${month}-01`, to });
+        }}
         onPick={(point) => {
           setCluster(null);
-          if (!point.id) commit({ ...view, meeting: null, event: null });
-          else if (point.meetingId) openMeeting(point.meetingId);
+          if (!point.id) return;
+          if (point.meetingId) openMeeting(point.meetingId);
           else commit({ ...view, meeting: null, event: point.eventId });
         }}
         onCluster={setCluster}
         onToggleCollapse={(id) => commit({ ...view, collapsed: toggle(view.collapsed, id) })}
-        onMeasurePoint={(date) => setMeasureEnds((current) => current.length >= 2 ? [date] : [...current, date])}
+        onMeasurePoint={(date) => setMeasureEnds((current) => {
+          const next = current.length >= 2 ? [date] : [...current, date];
+          if (next.length >= 2) setMeasuring(false);
+          return next;
+        })}
         onChart={setChart}
       />
-      <TemplateBar templates={templates} name={templateName} setName={setTemplateName} onApply={(template) => {
-        const missing = template.metrics.map((token) => parseMetricToken(token).id).filter((id) => !bundle.catalog.some((item) => item.id === id && item.available !== false));
-        if (missing.length) setNotice(`模板里这些指标没有接入：${missing.join("、")}`);
-        commit(applyTemplate(view, template));
-      }} onSave={() => {
-        const name = templateName.trim();
-        if (!name) return;
-        const next = templates.filter((item) => item.name !== name).concat([{ name, rateFreq: view.rateFreq, layers: view.layers, metrics: view.metrics, chairs: view.chairs }]);
-        setTemplates(next);
-        saveTemplates(next);
-        setTemplateName("");
-      }} onDelete={(name) => {
-        const next = templates.filter((item) => item.name !== name);
-        setTemplates(next);
-        saveTemplates(next);
-      }} />
       {cluster && (
         <div className="cluster-pop" role="dialog" aria-label="重叠事件">
           <p>同一位置有 {cluster.length} 个事件</p>
@@ -495,10 +522,20 @@ export function App() {
               else commit({ ...view, meeting: null, event: item.eventId });
             }}>{item.date} {item.title}</button>
           ))}
+          {cluster.length > 1 && cluster[0].date !== cluster[cluster.length - 1].date && (
+            <button type="button" onClick={() => {
+              const dates = cluster.map((item) => item.date).sort();
+              const from = new Date(Date.parse(`${dates[0]}T12:00:00Z`) - 5 * 86400000);
+              const to = new Date(Date.parse(`${dates[dates.length - 1]}T12:00:00Z`) + 5 * 86400000);
+              const iso = (date: Date) => date.toISOString().slice(0, 10);
+              commit({ ...view, from: iso(from), to: iso(to) });
+              setCluster(null);
+            }}>放大此段</button>
+          )}
           <button type="button" onClick={() => setCluster(null)}>关闭</button>
         </div>
       )}
-      {!fullscreen && <MeetingList meetings={bundle.meetings} from={view.from} to={view.to} selected={view.meeting} onOpen={openMeeting} />}
+      {!fullscreen && <MeetingList meetings={listedMeetings} from={view.from} to={view.to} selected={view.meeting} onOpen={openMeeting} />}
       {!fullscreen && (
         <section id="method" className="method">
           <h2>方法与口径</h2>
@@ -511,7 +548,7 @@ export function App() {
       )}
       {(selectedMeeting || selectedEvent) && (
         <MeetingDrawer
-          meeting={selectedMeeting}
+          meeting={selectedMeeting ? fillHold(selectedMeeting, bundle.target) : null}
           event={selectedEvent}
           document={doc}
           docState={docState}
@@ -519,7 +556,7 @@ export function App() {
           onTab={(tab: DocTab) => commit({ ...view, tab })}
           highlight={highlight}
           onHighlight={(docName, paragraph, quote) => {
-            const tab: DocTab = docName === "minutes" ? "minutes" : "statement";
+            const tab: DocTab = docName === "minutes" || docName === "historical_minutes" ? "minutes" : "statement";
             setHighlight({ doc: docName, paragraph, quote });
             commit({ ...view, tab }, "replace");
           }}
@@ -533,6 +570,17 @@ export function App() {
           onRetry={() => setDocTry((value) => value + 1)}
           onOpenMeeting={openMeeting}
           linkedMinutesId={linkedMinutes}
+          brief={brief}
+          canPrevTurn={turnIndex > 0}
+          canNextTurn={turnIndex >= 0 && turnIndex < turnDates.length - 1}
+          onPrevTurn={() => {
+            const id = turnDates[turnIndex - 1];
+            if (id) openMeeting(id);
+          }}
+          onNextTurn={() => {
+            const id = turnDates[turnIndex + 1];
+            if (id) openMeeting(id);
+          }}
         />
       )}
     </div>
@@ -564,7 +612,7 @@ function DataStatus({ meta }: { meta: Bundle["meta"] }) {
   );
 }
 
-function AddMetric({ view, bundle, commit, setNotice }: { view: ViewState; bundle: Bundle; commit: (view: ViewState) => void; setNotice: (value: string | null) => void }) {
+function AddMetric({ view, bundle, commit, setNotice, templates }: { view: ViewState; bundle: Bundle; commit: (view: ViewState) => void; setNotice: (value: string | null) => void; templates: ResearchTemplate[] }) {
   const [id, setId] = useState("");
   const [axis, setAxis] = useState<MetricAxis>("sub");
   return (
@@ -594,31 +642,33 @@ function AddMetric({ view, bundle, commit, setNotice }: { view: ViewState; bundl
         commit({ ...view, metrics: [...view.metrics, formatMetricToken(id, axis, "")] });
         setId("");
       }}>添加</button>
+      <details className="preset-menu">
+        <summary>常用组合</summary>
+        <div className="group">
+          {PRESET_TEMPLATES.map((template) => (
+            <button key={template.name} type="button" onClick={() => {
+              const missing = template.metrics.map((token) => parseMetricToken(token).id).filter((id) => !bundle.catalog.some((item) => item.id === id && item.available !== false));
+              if (missing.length) setNotice(`组合里这些指标没有接入：${missing.join("、")}`);
+              else setNotice(null);
+              commit(applyTemplate(view, template, "metrics"));
+            }}>{template.name}</button>
+          ))}
+        </div>
+        {templates.length > 0 && (
+          <div className="group">
+            <span>已保存的模板</span>
+            {templates.map((template) => (
+              <button key={template.name} type="button" onClick={() => {
+                const missing = template.metrics.map((token) => parseMetricToken(token).id).filter((id) => !bundle.catalog.some((item) => item.id === id && item.available !== false));
+                if (missing.length) setNotice(`模板里这些指标没有接入：${missing.join("、")}`);
+                else setNotice(null);
+                commit(applyTemplate(view, template, "saved"));
+              }}>{template.name}</button>
+            ))}
+          </div>
+        )}
+      </details>
     </span>
-  );
-}
-
-function TemplateBar(props: {
-  templates: ResearchTemplate[];
-  name: string;
-  setName: (value: string) => void;
-  onApply: (template: ResearchTemplate) => void;
-  onSave: () => void;
-  onDelete: (name: string) => void;
-}) {
-  const all = [...PRESET_TEMPLATES, ...props.templates];
-  return (
-    <div className="metric-bar">
-      <span>研究模板</span>
-      {all.map((template) => (
-        <button key={template.name} type="button" onClick={() => props.onApply(template)}>{template.name}</button>
-      ))}
-      {props.templates.map((template) => (
-        <button key={`del-${template.name}`} type="button" onClick={() => props.onDelete(template.name)} aria-label={`删除模板${template.name}`}>删除{template.name}</button>
-      ))}
-      <input aria-label="模板名称" value={props.name} placeholder="命名当前视图" onChange={(event) => props.setName(event.target.value)} />
-      <button type="button" onClick={props.onSave}>保存模板</button>
-    </div>
   );
 }
 
@@ -770,7 +820,7 @@ function macroRows(meeting: Meeting, meetings: Meeting[], series: Record<string,
       current: current ? formatNumber(current.value, item.precision) : "缺失",
       previous: prior ? formatNumber(prior.value, item.precision) : "缺失",
       change: change === null ? "缺失" : formatNumber(change, item.precision),
-      period: `${current?.date || "—"} · 历史数据参照 · 最新修订`,
+      period: `${current?.date || "—"} · 事后数据对照 · 最新修订`,
     }];
   });
 }
@@ -789,57 +839,12 @@ async function copyLink(view: ViewState, setCopied: (value: boolean) => void) {
   window.setTimeout(() => setCopied(false), 1500);
 }
 
-function plotPoints(events: PolicyEvent[], meetings: Meeting[], mode: EventMode): PlotPoint[] {
-  if (mode === "off") return [];
-  if (mode === "meetings") {
-    return meetings.filter((meeting) => meeting.kind !== "cancelled").map((meeting) => ({
-      date: meeting.end,
-      direction: meeting.decision,
-      tags: meeting.cycle_tags.map((tag) => tag.id),
-      tagLabel: meeting.kind === "unscheduled" ? "临" : meeting.kind === "notation" ? "记" : tagText(meeting.cycle_tags.map((tag) => tag.id)),
-      unscheduled: meeting.kind === "unscheduled",
-      id: meeting.id,
-      meetingId: meeting.id,
-      eventId: meeting.event_id || null,
-      delta: meeting.delta_bp ?? null,
-      beforeText: formatLevel(meeting.before),
-      afterText: formatLevel(meeting.after),
-      note: meeting.decision_status === "unverified" ? "未核实" : kindLabel(meeting.kind),
-      title: decisionText(meeting.decision, meeting.delta_bp, meeting.decision_status),
-      announcement: meeting.announcement_date,
-      effective: meeting.effective_date,
-    }));
-  }
-  return events
-    .filter((event) => event.kind === "action" && (mode === "actions" || event.cycle_tags.length > 0))
-    .map((event) => ({
-      date: event.date,
-      direction: event.direction,
-      tags: event.cycle_tags.map((tag) => tag.id),
-      tagLabel: tagText(event.cycle_tags.map((tag) => tag.id)),
-      unscheduled: event.unscheduled,
-      id: event.id,
-      meetingId: event.meeting_id,
-      eventId: event.id,
-      delta: event.delta_bp,
-      beforeText: formatLevel(event.before),
-      afterText: formatLevel(event.after),
-      note: event.note,
-      title: decisionText(event.direction, event.delta_bp),
-      announcement: event.announcement_date,
-      effective: event.effective_date,
-    }));
-}
-
-function tagText(tags: string[]): string {
-  const first = tags.includes("cycle_first");
-  const last = tags.includes("cycle_last");
-  if (first && last) return "首末";
-  if (first) return "首";
-  if (last) return "末";
-  if (tags.includes("latest")) return "近";
-  if (tags.includes("first_visible")) return "可见";
-  return "";
+function fillHold(meeting: Meeting, target: TargetPayload): Meeting {
+  if (meeting.decision !== "hold" || (meeting.before && meeting.after)) return meeting;
+  const level = levelOn(meeting.announcement_date || meeting.end, target);
+  if (!level) return meeting;
+  const shaped = { kind: level.kind, lower: level.lower, upper: level.upper };
+  return { ...meeting, before: meeting.before || shaped, after: meeting.after || shaped };
 }
 
 function csvFor(view: ViewState, effr: [string, number | null][], monthly: boolean, indicators: IndicatorSeries[]): string {

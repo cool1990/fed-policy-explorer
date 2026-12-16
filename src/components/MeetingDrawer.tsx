@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { DocTab, Meeting, MeetingDocument, PolicyEvent } from "../types";
-import { decisionText, docLabel, formatLevel, kindLabel, summaryStatusLabel } from "../lib/format";
+import { decisionSentence, decisionText, docLabel, formatLevel, kindLabel, summaryStatusLabel } from "../lib/format";
+import type { MeetingBrief } from "../lib/brief";
+import { assessText } from "../lib/brief";
 
 export interface MacroRow {
   name: string;
@@ -29,6 +31,11 @@ interface Props {
   onRetry: () => void;
   onOpenMeeting: (id: string) => void;
   linkedMinutesId: string | null;
+  brief: MeetingBrief | null;
+  canPrevTurn: boolean;
+  canNextTurn: boolean;
+  onPrevTurn: () => void;
+  onNextTurn: () => void;
 }
 
 const TABS: Array<{ id: DocTab; label: string }> = [
@@ -69,6 +76,8 @@ export function MeetingDrawer(props: Props) {
       <header className="drawer-bar">
         <button type="button" onClick={props.onPrev} disabled={!props.canPrev}>上一场</button>
         <button type="button" onClick={props.onNext} disabled={!props.canNext}>下一场</button>
+        <button type="button" onClick={props.onPrevTurn} disabled={!props.canPrevTurn}>上一拐点</button>
+        <button type="button" onClick={props.onNextTurn} disabled={!props.canNextTurn}>下一拐点</button>
         <button type="button" onClick={props.onClose} autoFocus>关闭</button>
       </header>
       <div className="drawer-body" ref={body}>
@@ -85,7 +94,7 @@ export function MeetingDrawer(props: Props) {
         {meeting && (
           <>
             <p className="kicker">{meeting.start === meeting.end ? meeting.end : `${meeting.start} 至 ${meeting.end}`} · {kindLabel(meeting.kind)}</p>
-            <h2>{decisionText(meeting.decision, meeting.delta_bp, meeting.decision_status)}</h2>
+            <h2>{decisionSentence(meeting.decision, meeting.delta_bp, meeting.before, meeting.after, meeting.decision_status)}</h2>
             <p>{formatLevel(meeting.before)} → {formatLevel(meeting.after)}</p>
             <p className="meta-line">
               会议结束 {meeting.end} · 公告日 {meeting.announcement_date || "暂无"} · 生效日 {meeting.effective_date || "暂无"}
@@ -102,7 +111,7 @@ export function MeetingDrawer(props: Props) {
             )}
             {props.macro.length > 0 && (
               <details>
-                <summary>宏观环境 · 历史数据参照</summary>
+                <summary>事后数据对照</summary>
                 <table className="macro">
                   <thead><tr><th>指标</th><th>本次</th><th>上次</th><th>变化</th><th>观测期</th></tr></thead>
                   <tbody>
@@ -111,7 +120,7 @@ export function MeetingDrawer(props: Props) {
                     ))}
                   </tbody>
                 </table>
-                <p className="meta-line">没有可核验的发布版本日期，因此标为历史数据参照 · 最新修订，不标会前已知。</p>
+                <p className="meta-line">没有可核验的发布日期和历史版本，因此放在事后数据对照，标为最新修订，不标会前已知。</p>
               </details>
             )}
             <div className="tabs" role="tablist">
@@ -124,7 +133,7 @@ export function MeetingDrawer(props: Props) {
               <p>文档请求失败，不是“暂无资料”。<button type="button" onClick={props.onRetry}>重试</button></p>
             )}
             {props.tab === "summary" && (
-              <Summary document={props.document} meeting={meeting} onHighlight={props.onHighlight} />
+              <Summary brief={props.brief} onHighlight={props.onHighlight} />
             )}
             {props.tab === "statement" && (
               <Statement document={props.document} meeting={meeting} highlight={props.highlight} onBack={props.onBackToSummary} />
@@ -140,48 +149,38 @@ export function MeetingDrawer(props: Props) {
   );
 }
 
-function Summary({ document, meeting, onHighlight }: { document: MeetingDocument | null; meeting: Meeting; onHighlight: Props["onHighlight"] }) {
-  const sections = document?.summary?.sections || [];
-  if (meeting.summary_status === "excerpt") {
-    return (
-      <div>
-        <p>仅声明摘录。下面是英文原句，不算中文总结。</p>
-        {sections.map((section) => (
-          <section key={section.heading}>
-            <p>{section.text}</p>
-            <QuoteList citations={section.citations || []} onHighlight={onHighlight} />
-          </section>
-        ))}
-      </div>
-    );
-  }
-  if (!sections.length || meeting.summary_status === "source_pending") return <p>已有原文，待总结。</p>;
-  if (meeting.summary_status === "link_only") return <p>仅官方链接，站内没有可读正文。</p>;
+function Summary({ brief, onHighlight }: { brief: MeetingBrief | null; onHighlight: Props["onHighlight"] }) {
+  if (!brief) return <p>没有可核对的原文。</p>;
   return (
-    <div>
-      {meeting.summary_status === "partial" && <p>部分中文总结，关键章节还不齐。</p>}
-      {sections.map((section) => (
-        <section key={section.heading}>
-          <h3>{section.heading}{section.kind === "interpretation" ? "（研究解读）" : "（官方表述）"}</h3>
-          <p>{section.text}</p>
-          <QuoteList citations={section.citations || []} onHighlight={onHighlight} />
+    <div data-testid="brief">
+      <p className="meta-line">{brief.basis} 更新日 {brief.updated}</p>
+      {[brief.decision, brief.reasons, brief.macro, brief.dissent].map((part) => (
+        <section key={part.title}>
+          <h3>{part.title}</h3>
+          {part.lines.map((line) => (
+            <div key={line.text}>
+              <p>{line.text}</p>
+              <QuoteList citations={line.citations} onHighlight={onHighlight} />
+            </div>
+          ))}
+          {!part.lines.length && <p className="meta-line">{part.pending || "暂无已核验证据"}</p>}
+          {part.pending && part.lines.length > 0 && <p className="meta-line">{part.pending}</p>}
         </section>
       ))}
+      {brief.monthRate && <p>{brief.monthRate}</p>}
     </div>
   );
 }
 
-function QuoteList({ citations, onHighlight }: { citations: NonNullable<MeetingDocument["summary"]>["sections"][number]["citations"]; onHighlight: Props["onHighlight"] }) {
-  const items = citations || [];
-  if (!items.length) return null;
+function QuoteList({ citations, onHighlight }: { citations: MeetingBrief["decision"]["lines"][number]["citations"]; onHighlight: Props["onHighlight"] }) {
+  if (!citations.length) return null;
   return (
     <ul>
-      {items.map((citation, index) => (
-        <li key={index}>
+      {citations.map((citation, index) => (
+        <li key={`${citation.doc}-${citation.paragraph}-${index}`}>
           <button type="button" onClick={() => onHighlight(citation.doc, citation.paragraph ?? null, citation.quote)}>
             {docLabel(citation.doc)}
             {citation.paragraph ? ` · 第 ${citation.paragraph} 段` : ""}
-            {citation.status ? ` · ${citation.status}` : ""}
           </button>
         </li>
       ))}
@@ -190,7 +189,9 @@ function QuoteList({ citations, onHighlight }: { citations: NonNullable<MeetingD
 }
 
 function Statement({ document, meeting, highlight, onBack }: { document: MeetingDocument | null; meeting: Meeting; highlight: Props["highlight"]; onBack: () => void }) {
-  const paragraphs = document?.texts.statement;
+  const checked = assessText(document?.texts.statement);
+  const paragraphs = checked.status === "ok" ? checked.paragraphs : undefined;
+  if (checked.status === "error_page" || checked.status === "html") return <p>声明文本核验失败，已从摘要和正文中撤下。</p>;
   const link = meeting.documents.find((item) => item.type === "statement" && item.url);
   if (paragraphs?.length) {
     return (
@@ -207,6 +208,9 @@ function Statement({ document, meeting, highlight, onBack }: { document: Meeting
 }
 
 function Minutes(props: { document: MeetingDocument | null; meeting: Meeting; highlight: Props["highlight"]; onBack: () => void; linkedId: string | null; onOpen: (id: string) => void }) {
+  if (props.meeting.minutes_status === "unpublished") return <p>纪要尚未公布。会议日期不是纪要发布日。</p>;
+  const checked = assessText(props.document?.texts.minutes);
+  if (checked.status === "error_page" || checked.status === "html") return <p>纪要文本核验失败，不作为正文，也不进入摘要。</p>;
   if (props.meeting.minutes_note) {
     return (
       <div>
@@ -216,10 +220,12 @@ function Minutes(props: { document: MeetingDocument | null; meeting: Meeting; hi
       </div>
     );
   }
+  const historical = assessText(props.document?.texts.historical_minutes);
+  const actions = assessText(props.document?.texts.policy_actions);
   const blocks: Array<[string, string[] | undefined]> = [
-    ["minutes", props.document?.texts.minutes],
-    ["historical_minutes", props.document?.texts.historical_minutes],
-    ["policy_actions", props.document?.texts.policy_actions],
+    ["minutes", checked.status === "ok" ? checked.paragraphs : undefined],
+    ["historical_minutes", historical.status === "ok" ? historical.paragraphs : undefined],
+    ["policy_actions", actions.status === "ok" ? actions.paragraphs : undefined],
   ];
   const present = blocks.filter((entry) => entry[1]?.length);
   if (present.length) {

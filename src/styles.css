@@ -27,7 +27,10 @@ h1, h2, h3 { font-weight: 600; margin: 0; }
 .toolbar, .metric-bar { margin: 6px 0; }
 .chip { display: inline-flex; gap: 4px; align-items: center; background: #fff; border: 1px solid #e6e9ee; padding: 2px 6px; }
 .chart-wrap { background: #fff; border: 1px solid #e6e9ee; padding: 4px 4px 8px; }
-.chart-host { width: 100%; }
+.chart-host { width: 100%; touch-action: none; }
+.chart-tools, .preset-menu { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 8px; }
+.preset-menu { display: inline-block; }
+.preset-menu summary { cursor: pointer; }
 .chart-caption, .cycle-line, .history-read { padding: 4px 8px; font-size: 12px; }
 .chart-title h2 { font-size: 16px; }
 .history-read, .cycle-line { background: #fff; border: 1px solid #e6e9ee; margin: 6px 0; }
