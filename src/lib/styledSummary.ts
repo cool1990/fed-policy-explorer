@@ -2,6 +2,7 @@ import type { Meeting, MeetingDocument } from "../types";
 import type { MeetingBrief } from "./brief";
 import { assessText } from "./brief";
 import { formatLevel } from "./format";
+import premeetingMacro from "../../public/data/premeeting-macro.json";
 
 /**
  * Curated summaries for the meeting drawer. A meeting listed here uses this
@@ -216,14 +217,26 @@ export function releaseDayLabel(iso: string): string {
 }
 
 export function isPolicyMeeting(meeting: Meeting): boolean {
-  return meeting.kind === "scheduled" || meeting.kind === "unscheduled";
+  if (meeting.kind === "cancelled" || meeting.id === "2020-03-19" || meeting.id === "2020-08-27" || meeting.id === "2025-08-22") {
+    return false;
+  }
+  return meeting.kind === "scheduled" || meeting.kind === "unscheduled" || meeting.id === "2020-03-23" || meeting.id === "2020-03-31";
 }
 
 export function presentedSummary(meeting: Meeting, brief: MeetingBrief | null): StyledMeetingSummary | null {
   const curated = styledSummaryFor(meeting.id);
-  if (curated) return curated;
-  if (!isPolicyMeeting(meeting) || !brief) return null;
-  return summaryFromBrief(meeting, brief);
+  let summary: StyledMeetingSummary | null = curated
+    ? {
+        ...curated,
+        macro: { ...curated.macro, rows: curated.macro.rows.map((row) => ({ ...row })) },
+        reasons: { ...curated.reasons, passages: curated.reasons.passages.map((passage) => ({ ...passage })) },
+      }
+    : null;
+  if (!summary && isPolicyMeeting(meeting) && brief) summary = summaryFromBrief(meeting, brief);
+  if (!summary) return null;
+  const rows = (premeetingMacro as { meetings: Record<string, StyledMeetingSummary["macro"]["rows"]> }).meetings[meeting.id];
+  if (rows) summary.macro = { ...summary.macro, rows };
+  return summary;
 }
 
 function summaryFromBrief(meeting: Meeting, brief: MeetingBrief): StyledMeetingSummary {

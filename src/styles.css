@@ -68,6 +68,12 @@ h1, h2, h3 { font-weight: 600; margin: 0; }
   white-space: normal; overflow-wrap: anywhere; word-break: break-word;
   vertical-align: top; padding: 8px 3px 8px 0; border-bottom: 1px solid #e6ebf0;
 }
+.styled-summary .pre-macro th:nth-child(n + 2),
+.styled-summary .pre-macro td:nth-child(n + 2) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
 .styled-summary .pre-macro th { color: #5c6778; font-size: 12px; font-weight: 600; }
 .styled-summary .pre-macro th:nth-child(1),
 .styled-summary .pre-macro td:nth-child(1) { width: 32%; text-align: left; }

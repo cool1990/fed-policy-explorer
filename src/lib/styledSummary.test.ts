@@ -129,15 +129,13 @@ describe("styled summary coverage", () => {
   it("uses the four-block summary for scheduled and unscheduled meetings only", () => {
     const policy = meetings.filter(isPolicyMeeting);
     const excluded = meetings.filter((meeting) => !isPolicyMeeting(meeting));
-    expect(policy).toHaveLength(899);
     expect(excluded.map((meeting) => `${meeting.id} ${meeting.kind}`)).toEqual([
       "2020-03-18 cancelled",
       "2020-03-19 notation",
-      "2020-03-23 notation",
-      "2020-03-31 notation",
       "2020-08-27 notation",
       "2025-08-22 notation",
     ]);
+    expect(policy).toHaveLength(901);
     expect(presentedSummary(byId.get("2020-03-19")!, buildBrief(byId.get("2020-03-19")!, { id: "2020-03-19", texts: {} }, { updated: "" }))).toBeNull();
   });
 
@@ -151,7 +149,9 @@ describe("styled summary coverage", () => {
     expect(summary.reasons.judgment.length).toBeGreaterThan(0);
     expect(summary.vote).toMatchObject({ yes: 11, no: 1 });
     expect(summary.vote.dissents.some((item) => item.name.includes("Bowman"))).toBe(true);
-    expect(summary.macro.rows.every((row) => row.current === "" && row.previous === "" && row.change === "" && row.releasedOn === "")).toBe(true);
+    expect(summary.macro.rows.find((row) => row.name === "失业率")).toMatchObject({ current: "", previous: "", change: "" });
+    expect(summary.macro.rows.find((row) => row.name === "新增非农就业")?.current).toBe("+14.2 万人");
+    expect(summary.macro.rows.find((row) => row.name === "核心 PCE 同比")?.current).toBe("2.6%");
   });
 });
 
