@@ -37,15 +37,6 @@ export interface SourcedPassage {
   source: TextSource | null;
 }
 
-export interface MacroRelease {
-  name: string;
-  period: string;
-  value: string;
-  /** ISO date of the release that was already public at the decision. */
-  releasedOn: string;
-  releaseUrl: string;
-}
-
 export interface FormalDissent {
   name: string;
   /** The alternative the member voted for. */
@@ -65,8 +56,8 @@ export interface StyledMeetingSummary {
     passages: SourcedPassage[];
   };
   macro: {
-    subtitle: string;
-    rows: MacroRelease[];
+    /** Why these rows are the latest revision, not a pre-meeting vintage. */
+    note: string;
   };
   vote: {
     yes: number | null;
@@ -110,30 +101,7 @@ const NOVEMBER_2024: StyledMeetingSummary = {
     ],
   },
   macro: {
-    subtitle: "截至 11 月 7 日决策时，最近一次公布的数值",
-    rows: [
-      {
-        name: "核心 PCE 同比",
-        period: "2024 年 9 月",
-        value: "2.7%",
-        releasedOn: "2024-10-31",
-        releaseUrl: "https://www.bea.gov/news/2024/personal-income-and-outlays-september-2024",
-      },
-      {
-        name: "失业率",
-        period: "2024 年 10 月",
-        value: "4.1%",
-        releasedOn: "2024-11-01",
-        releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
-      },
-      {
-        name: "新增非农就业",
-        period: "2024 年 10 月",
-        value: "+1.2 万人",
-        releasedOn: "2024-11-01",
-        releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
-      },
-    ],
+    note: "没有可核验的发布日期和历史版本，标为最新修订，不标会前已知。",
   },
   vote: {
     yes: 12,
@@ -157,12 +125,6 @@ const STYLED_SUMMARIES: Record<string, StyledMeetingSummary> = {
 export function styledSummaryFor(meetingId: string | null | undefined): StyledMeetingSummary | null {
   if (!meetingId) return null;
   return STYLED_SUMMARIES[meetingId] ?? null;
-}
-
-export function releaseDayLabel(iso: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (!match) return iso;
-  return `${Number(match[2])} 月 ${Number(match[3])} 日`;
 }
 
 export function inSiteParagraphs(document: MeetingDocument | null | undefined, doc: string): number {
@@ -211,15 +173,20 @@ export function sourceCaption(source: TextSource): string {
   return source.locator ? `${source.label} · ${source.locator}` : source.label;
 }
 
-export function styledSummaryMarkdown(meeting: Meeting, summary: StyledMeetingSummary): string {
+export function styledSummaryMarkdown(
+  meeting: Meeting,
+  summary: StyledMeetingSummary,
+  rows: Array<{ name: string; period: string; current: string; previous: string; change: string }> = [],
+): string {
   const lines = [`# ${meeting.end} ${meeting.title}`, "", "## 利率决议", "", summary.decision.text, "", "## 决策理由", "", summary.reasons.judgment, ""];
   for (const passage of summary.reasons.passages) {
     lines.push(passage.text, "");
     if (passage.source) lines.push(sourceCaption(passage.source), passage.source.officialUrl, "");
   }
-  lines.push("## 会前宏观数据", "", summary.macro.subtitle, "");
-  for (const row of summary.macro.rows) {
-    lines.push(`- ${row.name}（${row.period}）：${row.value}，发布于 ${row.releasedOn} ${row.releaseUrl}`);
+  lines.push("## 会前宏观数据", "", summary.macro.note, "", "| 指标 / 统计期 | 本次 | 上次 | 变化 | 发布日期 |", "|---|---:|---:|---:|---|");
+  for (const row of rows) {
+    const period = row.period ? `${row.name} ${row.period}` : row.name;
+    lines.push(`| ${period} | ${row.current} | ${row.previous} | ${row.change} | |`);
   }
   lines.push("", "## 反对意见", "");
   if (summary.vote.yes === null || summary.vote.no === null) lines.push("未披露", "");

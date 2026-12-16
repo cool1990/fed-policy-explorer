@@ -5,7 +5,6 @@ import {
   inSiteParagraphs,
   officialLocation,
   paragraphHighlighted,
-  releaseDayLabel,
   resolveSource,
   styledSummaryFor,
   styledSummaryMarkdown,
@@ -75,16 +74,19 @@ describe("styled summary for November 2024", () => {
     expect(summary.vote.dissents).toEqual([]);
   });
 
-  it("uses the latest releases that were public on the decision date", () => {
-    expect(summary.macro.subtitle).toBe("截至 11 月 7 日决策时，最近一次公布的数值");
-    expect(summary.macro.rows.map((row) => [row.name, row.period, row.value, row.releasedOn, releaseDayLabel(row.releasedOn)])).toEqual([
-      ["核心 PCE 同比", "2024 年 9 月", "2.7%", "2024-10-31", "10 月 31 日"],
-      ["失业率", "2024 年 10 月", "4.1%", "2024-11-01", "11 月 1 日"],
-      ["新增非农就业", "2024 年 10 月", "+1.2 万人", "2024-11-01", "11 月 1 日"],
-    ]);
-    expect(summary.macro.rows[0].releaseUrl).toBe("https://www.bea.gov/news/2024/personal-income-and-outlays-september-2024");
-    expect(summary.macro.rows[1].releaseUrl).toBe("https://www.bls.gov/news.release/archives/empsit_11012024.htm");
-    expect(summary.macro.rows.every((row) => row.releasedOn <= "2024-11-07")).toBe(true);
+  it("keeps the revision note and does not invent a release date", () => {
+    expect(summary.macro.note).toBe("没有可核验的发布日期和历史版本，标为最新修订，不标会前已知。");
+    const markdown = styledSummaryMarkdown(meeting, summary, [{
+      name: "失业率",
+      period: "2024 年 11 月",
+      current: "4.2",
+      previous: "",
+      change: "",
+    }]);
+    expect(markdown).toContain("| 指标 / 统计期 | 本次 | 上次 | 变化 | 发布日期 |");
+    expect(markdown).toContain("| 失业率 2024 年 11 月 | 4.2 |  |  | |");
+    expect(markdown).not.toContain("2024-10-31");
+    expect(markdown).not.toContain("事后数据对照");
   });
 
   it("opens the in-site statement when the paragraphs exist, otherwise the official text", () => {

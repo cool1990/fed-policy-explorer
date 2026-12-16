@@ -12,6 +12,8 @@ export interface MacroRow {
   previous: string;
   change: string;
   period: string;
+  observedOn: string | null;
+  frequency: string;
 }
 
 interface Props {
@@ -134,7 +136,7 @@ export function MeetingDrawer(props: Props) {
             )}
             {props.tab === "summary" && props.docState === "ready" && (
               styled
-                ? <StyledSummary summary={styled} document={props.document} onHighlight={props.onHighlight} />
+                ? <StyledSummary summary={styled} document={props.document} onHighlight={props.onHighlight} macro={props.macro} />
                 : <Summary brief={props.brief} onHighlight={props.onHighlight} />
             )}
             {props.tab === "statement" && (
@@ -143,7 +145,7 @@ export function MeetingDrawer(props: Props) {
             {props.tab === "minutes" && (
               <Minutes document={props.document} meeting={meeting} highlight={minutesHighlight} linkedId={props.linkedMinutesId} onOpen={props.onOpenMeeting} />
             )}
-            {props.tab === "summary" && props.macro.length > 0 && (
+            {props.tab === "summary" && !styled && props.macro.length > 0 && (
               <details>
                 <summary>事后数据对照</summary>
                 <table className="macro">

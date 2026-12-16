@@ -11,6 +11,7 @@ import { indexPoints, levelOn, monthReading, onOrBefore } from "./lib/lookup";
 import { buildPlotLayers, formatEventFlags, parseEventFlags } from "./lib/eventFlags";
 import { briefMarkdown, buildBrief } from "./lib/brief";
 import { styledSummaryFor, styledSummaryMarkdown, type SourceHighlight } from "./lib/styledSummary";
+import { buildMacroComparisons } from "./lib/macroComparison";
 import { buildCycles, cycleWindow } from "./lib/cycles";
 import { measureSpan } from "./lib/measure";
 import { allowedTransforms, levelChange, percentChange, trailingMean, transformLabel } from "./lib/transforms";
@@ -415,7 +416,7 @@ export function App() {
         <button type="button" onClick={() => {
           if (!selectedMeeting) return;
           const styled = styledSummaryFor(selectedMeeting.id);
-          const text = styled ? styledSummaryMarkdown(selectedMeeting, styled) : brief ? briefMarkdown(selectedMeeting, brief) : "";
+          const text = styled ? styledSummaryMarkdown(selectedMeeting, styled, macro) : brief ? briefMarkdown(selectedMeeting, brief) : "";
           if (text) downloadText(`${selectedMeeting.id}.md`, text);
         }}>导出总结</button>
       </div>
@@ -815,21 +816,15 @@ function applyTransform(item: IndicatorSeries, transform: string, raw: Record<st
 }
 
 function macroRows(meeting: Meeting, meetings: Meeting[], series: Record<string, IndicatorSeries | { error: string }>): MacroRow[] {
-  const previous = [...meetings].reverse().find((item) => item.end < meeting.end && item.kind !== "cancelled" && item.kind !== "notation");
-  return MACRO_IDS.flatMap((id) => {
-    const item = series[id];
-    if (!item || "error" in item) return [];
-    const current = onOrBefore(item.points, meeting.end);
-    const prior = previous ? onOrBefore(item.points, previous.end) : null;
-    const change = current && prior ? current.value - prior.value : null;
-    return [{
-      name: item.name,
-      current: current ? formatNumber(current.value, item.precision) : "缺失",
-      previous: prior ? formatNumber(prior.value, item.precision) : "缺失",
-      change: change === null ? "缺失" : formatNumber(change, item.precision),
-      period: `${current?.date || "—"} · 事后数据对照 · 最新修订`,
-    }];
-  });
+  return buildMacroComparisons(meeting, meetings, series, MACRO_IDS).map((row) => ({
+    name: row.name,
+    current: row.current ?? "缺失",
+    previous: row.previous ?? "缺失",
+    change: row.change ?? "缺失",
+    period: `${row.observedOn || "—"} · 事后数据对照 · 最新修订`,
+    observedOn: row.observedOn,
+    frequency: row.frequency,
+  }));
 }
 
 function shiftMeeting(list: Meeting[], current: string | null, step: number, openMeeting: (id: string) => void) {

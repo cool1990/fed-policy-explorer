@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import type { MeetingDocument } from "../types";
+import type { MacroRow } from "./MeetingDrawer";
+import { statisticalPeriod } from "../lib/macroComparison";
 import {
   inSiteParagraphs,
-  releaseDayLabel,
   resolveSource,
   sourceCaption,
   type StyledMeetingSummary,
@@ -12,10 +13,11 @@ import {
 interface Props {
   summary: StyledMeetingSummary;
   document: MeetingDocument | null;
+  macro: MacroRow[];
   onHighlight: (doc: string, paragraph: number | null, quote: string, paragraphEnd?: number | null) => void;
 }
 
-export function StyledSummary({ summary, document, onHighlight }: Props) {
+export function StyledSummary({ summary, document, macro, onHighlight }: Props) {
   const sources = uniqueSources(summary.reasons.passages.map((passage) => passage.source));
   return (
     <article className="styled-summary" data-testid="styled-summary">
@@ -43,26 +45,28 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
       </section>
       <section className="split" data-testid="summary-macro">
         <h3>会前宏观数据</h3>
-        <p className="macro-note">{summary.macro.subtitle}</p>
+        <p className="macro-note">{summary.macro.note}</p>
         <table className="pre-macro">
           <thead>
             <tr>
               <th>指标 / 统计期</th>
-              <th>公布值</th>
+              <th>本次</th>
+              <th>上次</th>
+              <th>变化</th>
               <th>发布日期</th>
             </tr>
           </thead>
           <tbody>
-            {summary.macro.rows.map((row) => (
+            {macro.map((row) => (
               <tr key={row.name}>
                 <td>
                   <span className="ind-name">{row.name}</span>
-                  <span className="ind-period">{row.period}</span>
+                  <span className="ind-period">{statisticalPeriod(row.observedOn, row.frequency)}</span>
                 </td>
-                <td>{row.value}</td>
-                <td>
-                  <a href={row.releaseUrl} target="_blank" rel="noreferrer" title={row.releasedOn}>{releaseDayLabel(row.releasedOn)}</a>
-                </td>
+                <td>{comparisonCell(row.current)}</td>
+                <td>{comparisonCell(row.previous)}</td>
+                <td>{comparisonCell(row.change)}</td>
+                <td></td>
               </tr>
             ))}
           </tbody>
@@ -76,6 +80,10 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
   );
 }
 
+function comparisonCell(value: string): string {
+  return value === "缺失" ? "" : value;
+}
+
 function ReasonBody({ expanded, children }: { expanded: boolean; children: ReactNode }) {
   if (expanded) return <div className="reason-body">{children}</div>;
   return (
@@ -86,7 +94,7 @@ function ReasonBody({ expanded, children }: { expanded: boolean; children: React
   );
 }
 
-function Vote({ summary, document, onHighlight }: Props) {
+function Vote({ summary, document, onHighlight }: Omit<Props, "macro">) {
   const { vote } = summary;
   if (vote.yes === null || vote.no === null) return <p className="vote-missing">未披露</p>;
   const tally = (
