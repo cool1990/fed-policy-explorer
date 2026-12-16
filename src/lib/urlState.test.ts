@@ -14,6 +14,7 @@ const fallback: ViewState = {
   rateFreq: "monthly",
   tab: "summary",
   chairs: true,
+  yZero: false,
 };
 
 describe("url state", () => {

@@ -1,4 +1,4 @@
-export type EventMode = "turns" | "actions" | "meetings" | "off";
+export type EventMode = "turns" | "actions" | "meetings" | "off" | "both";
 export type RateFreq = "monthly" | "daily";
 export type DocTab = "summary" | "statement" | "minutes" | "other";
 export type MetricAxis = "sub" | "main" | "right";
@@ -107,6 +107,7 @@ export interface Meeting {
   event_id?: string;
   credibility?: string;
   minutes_note?: string | null;
+  minutes_status?: string | null;
   dissent?: string | null;
   source_url: string;
   has_summary: boolean;
@@ -207,7 +208,7 @@ export interface FedFundsFile {
 export interface ViewState {
   from: string;
   to: string;
-  events: EventMode;
+  events: string;
   layers: string[];
   metrics: string[];
   collapsed: string[];
@@ -216,4 +217,24 @@ export interface ViewState {
   rateFreq: RateFreq;
   tab: DocTab;
   chairs: boolean;
+  yZero: boolean;
+}
+
+export interface PlotPoint {
+  date: string;
+  direction: string | null;
+  tags: string[];
+  tagLabel: string;
+  unscheduled: boolean;
+  id: string;
+  meetingId: string | null;
+  eventId: string | null;
+  delta: number | null;
+  beforeText: string;
+  afterText: string;
+  note: string;
+  title: string;
+  announcement?: string | null;
+  effective?: string | null;
+  layer: "turn" | "meeting" | "action";
 }

@@ -38,13 +38,15 @@ export function saveTemplates(templates: ResearchTemplate[]) {
   localStorage.setItem(KEY, JSON.stringify(templates));
 }
 
-export function applyTemplate(view: ViewState, template: ResearchTemplate): ViewState {
-  return {
-    ...view,
-    rateFreq: template.rateFreq,
-    layers: template.layers,
-    metrics: template.metrics,
-    chairs: template.chairs,
-    collapsed: [],
-  };
+export function applyTemplate(view: ViewState, template: ResearchTemplate, scope: "metrics" | "saved" = "metrics"): ViewState {
+  if (scope === "saved") {
+    return {
+      ...view,
+      layers: template.layers,
+      metrics: template.metrics,
+      chairs: template.chairs,
+      collapsed: [],
+    };
+  }
+  return { ...view, metrics: template.metrics, collapsed: [] };
 }

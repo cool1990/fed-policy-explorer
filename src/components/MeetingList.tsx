@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Meeting } from "../types";
-import { decisionText, formatLevel, kindLabel, summaryStatusLabel } from "../lib/format";
+import { decisionSentence, formatLevel, kindLabel, summaryStatusLabel } from "../lib/format";
 
 interface Props {
   meetings: Meeting[];
@@ -86,7 +86,7 @@ export function MeetingList(props: Props) {
                       </button>
                     </td>
                     <td>{kindLabel(meeting.kind)}</td>
-                    <td>{decisionText(meeting.decision, meeting.delta_bp, meeting.decision_status)}</td>
+                    <td>{decisionSentence(meeting.decision, meeting.delta_bp, meeting.before, meeting.after, meeting.decision_status)}</td>
                     <td className="num">{formatLevel(meeting.before)} → {formatLevel(meeting.after)}</td>
                     <td>{meeting.cycle_tags.map((tag) => tag.label).join(" ")}</td>
                     <td>{summaryStatusLabel(meeting.summary_status, meeting.has_summary)}</td>

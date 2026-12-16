@@ -25,9 +25,30 @@ export function formatBp(delta: number | null | undefined): string {
 }
 
 export function decisionText(decision: string | null | undefined, delta: number | null | undefined, status?: string): string {
-  const label = decisionLabel(decision, status);
-  if (decision === "hike" || decision === "cut" || decision === "hold") return `${label} ${formatBp(delta)}`;
-  return label;
+  return decisionSentence(decision, delta, null, null, status);
+}
+
+export function decisionSentence(
+  decision: string | null | undefined,
+  delta: number | null | undefined,
+  before?: Level | null,
+  after?: Level | null,
+  status?: string,
+): string {
+  if (decision !== "hike" && decision !== "cut" && decision !== "hold") return decisionLabel(decision, status);
+  const afterText = formatLevel(after);
+  const beforeText = formatLevel(before);
+  if (decision === "hold") {
+    if (after) return `维持 ${afterText} 不变`;
+    if (before) return `维持 ${beforeText} 不变`;
+    return "维持利率不变";
+  }
+  const verb = decision === "hike" ? "加息" : "降息";
+  const unique = delta !== null && delta !== undefined;
+  if (unique && after) return `${verb} ${formatBp(delta)} 至 ${afterText}`;
+  if (unique) return `${verb} ${formatBp(delta)}`;
+  if (before && after) return `${verb}，${beforeText} 至 ${afterText}`;
+  return verb;
 }
 
 export function decisionLabel(decision: string | null | undefined, status?: string): string {

@@ -1,6 +1,7 @@
 import type { DocTab, EventMode, MetricAxis, RateFreq, ViewState } from "../types";
+import { formatEventFlags, parseEventFlags } from "./eventFlags";
 
-const MODES: EventMode[] = ["turns", "actions", "meetings", "off"];
+const MODES: EventMode[] = ["turns", "actions", "meetings", "off", "both"];
 const TABS: DocTab[] = ["summary", "statement", "minutes", "other"];
 const AXES: MetricAxis[] = ["sub", "main", "right"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -51,7 +52,9 @@ export function parseView(search: string, fallback: ViewState): ViewState {
   return {
     from,
     to,
-    events: MODES.includes(events as EventMode) ? (events as EventMode) : fallback.events,
+    events: events && (MODES.includes(events as EventMode) || events.split(",").every((item) => ["turns", "meetings", "actions", "notation", "other"].includes(item)))
+      ? formatEventFlags(parseEventFlags(events, fallback.events))
+      : fallback.events,
     layers: params.has("layers") ? unique((params.get("layers") || "").split(",").filter(Boolean)) : fallback.layers,
     metrics: params.has("metrics") ? unique((params.get("metrics") || "").split(",").filter(Boolean)) : fallback.metrics,
     collapsed: params.has("collapsed") ? unique((params.get("collapsed") || "").split(",").filter(Boolean)) : fallback.collapsed,
@@ -60,6 +63,7 @@ export function parseView(search: string, fallback: ViewState): ViewState {
     rateFreq: requestedFreq === "daily" || requestedFreq === "monthly" ? (requestedFreq as RateFreq) : "monthly",
     tab: TABS.includes(tab as DocTab) ? (tab as DocTab) : "summary",
     chairs: params.get("chairs") === "0" ? false : true,
+    yZero: params.get("yZero") === "1",
   };
 }
 
@@ -76,5 +80,6 @@ export function buildSearch(view: ViewState): string {
   if (view.event) params.set("event", view.event);
   if (view.tab !== "summary") params.set("tab", view.tab);
   if (!view.chairs) params.set("chairs", "0");
+  if (view.yZero) params.set("yZero", "1");
   return params.toString();
 }
