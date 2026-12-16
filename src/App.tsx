@@ -10,6 +10,7 @@ import { buildSearch, formatMetricToken, parseMetricToken, parseView } from "./l
 import { indexPoints, levelOn, monthReading, onOrBefore } from "./lib/lookup";
 import { buildPlotLayers, formatEventFlags, parseEventFlags } from "./lib/eventFlags";
 import { briefMarkdown, buildBrief } from "./lib/brief";
+import { styledSummaryFor, styledSummaryMarkdown, type SourceHighlight } from "./lib/styledSummary";
 import { buildCycles, cycleWindow } from "./lib/cycles";
 import { measureSpan } from "./lib/measure";
 import { allowedTransforms, levelChange, percentChange, trailingMean, transformLabel } from "./lib/transforms";
@@ -54,7 +55,7 @@ export function App() {
   const [measuring, setMeasuring] = useState(false);
   const [measureEnds, setMeasureEnds] = useState<string[]>([]);
   const [templates, setTemplates] = useState<ResearchTemplate[]>([]);
-  const [highlight, setHighlight] = useState<{ doc: string; paragraph: number | null; quote: string } | null>(null);
+  const [highlight, setHighlight] = useState<SourceHighlight | null>(null);
   const [cycleId, setCycleId] = useState<string | null>(null);
   const [chart, setChart] = useState<ECharts | null>(null);
   const fallbackRef = useRef<ViewState | null>(null);
@@ -411,7 +412,12 @@ export function App() {
         <button type="button" aria-pressed={measuring} data-testid="measure-toggle" onClick={() => { setMeasuring((value) => !value); if (measuring) return; setMeasureEnds([]); }}>{measuring ? "结束测量" : "测量"}</button>
         <button type="button" onClick={() => downloadPng(chart, view, monthlyEnd, bundle.meta.as_of)}>导出 PNG</button>
         <button type="button" onClick={() => downloadText("view.csv", csvFor(view, effr, showMonthly, indicators))}>导出 CSV</button>
-        <button type="button" onClick={() => selectedMeeting && brief && downloadText(`${selectedMeeting.id}.md`, briefMarkdown(selectedMeeting, brief))}>导出总结</button>
+        <button type="button" onClick={() => {
+          if (!selectedMeeting) return;
+          const styled = styledSummaryFor(selectedMeeting.id);
+          const text = styled ? styledSummaryMarkdown(selectedMeeting, styled) : brief ? briefMarkdown(selectedMeeting, brief) : "";
+          if (text) downloadText(`${selectedMeeting.id}.md`, text);
+        }}>导出总结</button>
       </div>
       <div className="metric-bar">
         {view.metrics.map((token, index) => {
@@ -555,9 +561,10 @@ export function App() {
           tab={view.tab}
           onTab={(tab: DocTab) => commit({ ...view, tab })}
           highlight={highlight}
-          onHighlight={(docName, paragraph, quote) => {
-            const tab: DocTab = docName === "minutes" || docName === "historical_minutes" ? "minutes" : "statement";
-            setHighlight({ doc: docName, paragraph, quote });
+          onHighlight={(docName, paragraph, quote, paragraphEnd) => {
+            const minutes = docName === "minutes" || docName === "historical_minutes" || docName === "policy_actions";
+            const tab: DocTab = minutes ? "minutes" : "statement";
+            setHighlight({ doc: docName, paragraph, paragraphEnd: paragraphEnd ?? paragraph, quote });
             commit({ ...view, tab }, "replace");
           }}
           onBackToSummary={() => commit({ ...view, tab: "summary" })}

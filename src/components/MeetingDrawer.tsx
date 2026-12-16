@@ -3,6 +3,8 @@ import type { DocTab, Meeting, MeetingDocument, PolicyEvent } from "../types";
 import { decisionSentence, decisionText, docLabel, formatLevel, kindLabel } from "../lib/format";
 import type { MeetingBrief } from "../lib/brief";
 import { assessText } from "../lib/brief";
+import { StyledSummary } from "./StyledSummary";
+import { highlightForTab, paragraphHighlighted, styledSummaryFor, type SourceHighlight } from "../lib/styledSummary";
 
 export interface MacroRow {
   name: string;
@@ -19,8 +21,8 @@ interface Props {
   docState: "idle" | "loading" | "error" | "ready";
   tab: DocTab;
   onTab: (tab: DocTab) => void;
-  highlight: { paragraph: number | null; quote: string } | null;
-  onHighlight: (doc: string, paragraph: number | null, quote: string) => void;
+  highlight: SourceHighlight | null;
+  onHighlight: (doc: string, paragraph: number | null, quote: string, paragraphEnd?: number | null) => void;
   onBackToSummary: () => void;
   macro: MacroRow[];
   canPrev: boolean;
@@ -62,15 +64,38 @@ export function MeetingDrawer(props: Props) {
   }, []);
   useEffect(() => {
     body.current?.scrollTo({ top: 0 });
+    const scroller = body.current?.closest(".drawer");
+    if (scroller instanceof HTMLElement) scroller.scrollTo({ top: 0 });
   }, [props.meeting?.id, props.event?.id]);
   useEffect(() => {
-    if (!props.highlight?.paragraph) return;
-    const node = document.getElementById(`para-${props.highlight.paragraph}`);
-    node?.scrollIntoView({ block: "center" });
+    if (props.tab !== "summary") return;
+    const scroller = body.current?.closest(".drawer");
+    if (scroller instanceof HTMLElement) scroller.scrollTo({ top: 0 });
+  }, [props.tab, props.meeting?.id]);
+  useEffect(() => {
+    if (props.tab !== "statement" && props.tab !== "minutes") return;
+    const active = highlightForTab(props.tab, props.highlight);
+    if (!active?.paragraph) return;
+    const frame = window.requestAnimationFrame(() => {
+      const node = document.getElementById(`para-${active.paragraph}`);
+      const scroller = body.current?.closest(".drawer");
+      if (!node || !(scroller instanceof HTMLElement)) {
+        node?.scrollIntoView({ block: "start" });
+        return;
+      }
+      const bar = scroller.querySelector(".drawer-bar");
+      const barHeight = bar instanceof HTMLElement ? bar.getBoundingClientRect().height : 0;
+      const top = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - barHeight - 12;
+      scroller.scrollTo({ top: Math.max(0, top) });
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [props.highlight, props.tab, props.document]);
 
   const meeting = props.meeting;
   const standalone = !meeting ? props.event : null;
+  const styled = meeting ? styledSummaryFor(meeting.id) : null;
+  const statementHighlight = highlightForTab("statement", props.highlight);
+  const minutesHighlight = highlightForTab("minutes", props.highlight);
   return (
     <aside className="drawer" data-testid="drawer" role="dialog" aria-modal="true" aria-label="会议或政策事件">
       <header className="drawer-bar">
@@ -78,6 +103,9 @@ export function MeetingDrawer(props: Props) {
         <button type="button" onClick={props.onNext} disabled={!props.canNext}>下一场</button>
         <button type="button" onClick={props.onPrevTurn} disabled={!props.canPrevTurn}>上一拐点</button>
         <button type="button" onClick={props.onNextTurn} disabled={!props.canNextTurn}>下一拐点</button>
+        {props.highlight && props.tab !== "summary" && (
+          <button type="button" className="back-to-summary" data-testid="back-to-summary" onClick={props.onBackToSummary}>返回总结</button>
+        )}
         <button type="button" onClick={props.onClose} autoFocus>关闭</button>
       </header>
       <div className="drawer-body" ref={body}>
@@ -105,13 +133,15 @@ export function MeetingDrawer(props: Props) {
               <p>文档请求失败，不是“暂无资料”。<button type="button" onClick={props.onRetry}>重试</button></p>
             )}
             {props.tab === "summary" && props.docState === "ready" && (
-              <Summary brief={props.brief} onHighlight={props.onHighlight} />
+              styled
+                ? <StyledSummary summary={styled} document={props.document} onHighlight={props.onHighlight} />
+                : <Summary brief={props.brief} onHighlight={props.onHighlight} />
             )}
             {props.tab === "statement" && (
-              <Statement document={props.document} meeting={meeting} highlight={props.highlight} onBack={props.onBackToSummary} />
+              <Statement document={props.document} meeting={meeting} highlight={statementHighlight} />
             )}
             {props.tab === "minutes" && (
-              <Minutes document={props.document} meeting={meeting} highlight={props.highlight} onBack={props.onBackToSummary} linkedId={props.linkedMinutesId} onOpen={props.onOpenMeeting} />
+              <Minutes document={props.document} meeting={meeting} highlight={minutesHighlight} linkedId={props.linkedMinutesId} onOpen={props.onOpenMeeting} />
             )}
             {props.tab === "summary" && props.macro.length > 0 && (
               <details>
@@ -174,7 +204,7 @@ function QuoteList({ citations, onHighlight }: { citations: MeetingBrief["decisi
   );
 }
 
-function Statement({ document, meeting, highlight, onBack }: { document: MeetingDocument | null; meeting: Meeting; highlight: Props["highlight"]; onBack: () => void }) {
+function Statement({ document, meeting, highlight }: { document: MeetingDocument | null; meeting: Meeting; highlight: Props["highlight"] }) {
   const checked = assessText(document?.texts.statement);
   const paragraphs = checked.status === "ok" ? checked.paragraphs : undefined;
   if (checked.status === "error_page" || checked.status === "html") return <p>声明文本核验失败，已从摘要和正文中撤下。</p>;
@@ -182,7 +212,6 @@ function Statement({ document, meeting, highlight, onBack }: { document: Meeting
   if (paragraphs?.length) {
     return (
       <div>
-        {highlight && <button type="button" onClick={onBack}>返回总结</button>}
         {link?.url && <p><a href={link.url} target="_blank" rel="noreferrer">官方声明</a>{link.release_date ? ` · ${link.release_date}` : ""}</p>}
         <Paragraphs paragraphs={paragraphs} highlight={highlight} />
       </div>
@@ -193,7 +222,7 @@ function Statement({ document, meeting, highlight, onBack }: { document: Meeting
   return <p>待核实。</p>;
 }
 
-function Minutes(props: { document: MeetingDocument | null; meeting: Meeting; highlight: Props["highlight"]; onBack: () => void; linkedId: string | null; onOpen: (id: string) => void }) {
+function Minutes(props: { document: MeetingDocument | null; meeting: Meeting; highlight: Props["highlight"]; linkedId: string | null; onOpen: (id: string) => void }) {
   if (props.meeting.minutes_status === "unpublished") return <p>纪要尚未公布。会议日期不是纪要发布日。</p>;
   const checked = assessText(props.document?.texts.minutes);
   if (checked.status === "error_page" || checked.status === "html") return <p>纪要文本核验失败，不作为正文，也不进入摘要。</p>;
@@ -217,7 +246,6 @@ function Minutes(props: { document: MeetingDocument | null; meeting: Meeting; hi
   if (present.length) {
     return (
       <div>
-        {props.highlight && <button type="button" onClick={props.onBack}>返回总结</button>}
         {present.map(([type, paragraphs]) => (
           <section key={type}>
             <h3>{docLabel(type)}</h3>
@@ -250,12 +278,12 @@ function Others({ meeting }: { meeting: Meeting }) {
   );
 }
 
-function Paragraphs({ paragraphs, highlight }: { paragraphs: string[]; highlight: { paragraph: number | null; quote: string } | null }) {
+function Paragraphs({ paragraphs, highlight }: { paragraphs: string[]; highlight: SourceHighlight | null }) {
   return (
     <div className="prose">
       {paragraphs.map((paragraph, index) => {
         const number = index + 1;
-        const marked = highlight?.paragraph === number;
+        const marked = paragraphHighlighted(highlight, number);
         return (
           <p key={number} id={`para-${number}`} className={marked ? "is-highlight" : ""}>
             <span>{number}</span>{paragraph}
