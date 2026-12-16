@@ -232,7 +232,12 @@ def month_name(number: int) -> str:
 
 
 def parse_month_token(token: str) -> int | None:
-    return MONTHS.get(token.lower().rstrip("."))
+    token = token.lower().rstrip(".")
+    short = {
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7,
+        "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+    }
+    return MONTHS.get(token) or short.get(token)
 
 
 def http_get(url: str, timeout: int = 30) -> bytes | None:
@@ -279,7 +284,9 @@ def embargo_date(text: str) -> date | None:
 
 
 def release_title(text: str) -> tuple[int, int] | None:
-    matched = re.search(r"EMPLOYMENT SITUATION[:\s—\-–]+([A-Za-z]+)\s+(\d{4})", text, re.I)
+    matched = re.search(r"SITUATION:\s*([A-Za-z]+)\s+(\d{4})", text, re.I)
+    if not matched:
+        matched = re.search(r"EMPLOYMENT SITUATION[:\s—\-–]+([A-Za-z]+)\s+(\d{4})", text, re.I)
     if matched and parse_month_token(matched.group(1)):
         return int(matched.group(2)), parse_month_token(matched.group(1))
     matched = re.search(r"(\d{4})\s+M(\d{2})\s+Results", text)
@@ -327,11 +334,75 @@ def usable_rates(found: list[float]) -> list[float] | None:
     return None
 
 
+def lead_unemployment(text: str) -> tuple[float, float | None] | None:
+    """Overall civilian rate from the release's opening sentence."""
+    head = text[:8000].replace("\u00ad", "")
+    head = re.sub(r"(\d)\$(\d)", r"\g<1>6\2", head)
+    head = re.sub(r"(\d)\s*\.\s*(\d)", r"\1.\2", head)
+    head = re.sub(r"\b(\d)0\s+(\d)\s+percent", r"\1.\2 percent", head)
+    head = re.sub(r"unemploy\s*-\s*me\s*nt", "unemployment", head, flags=re.I)
+    head = re.sub(r"unemploy\s+ment", "unemployment", head, flags=re.I)
+    moved = re.search(
+        r"unemployment rate (?:dropped|fell|declined|rose|increased) from\s+([\d.]+)\s+percent(?:\s+in\s+[A-Za-z]+)?\s+to\s+([\d.]+)\s+percent",
+        head,
+        re.I,
+    )
+    if moved and _rate(moved.group(1)) and _rate(moved.group(2)):
+        return float(moved.group(2)), float(moved.group(1))
+    rose = re.search(
+        r"unemployment rate to\s+([\d.]+)\s+percent,\s+up from\s+([\d.]+)\s+percent",
+        head,
+        re.I,
+    )
+    if rose and _rate(rose.group(1)) and _rate(rose.group(2)):
+        return float(rose.group(1)), float(rose.group(2))
+    swapped = re.search(
+        r"(?:dropped|fell|declined|rose|increased) to\s+([\d.]+)\s+percent(?:\s+in\s+[A-Za-z]+)?\s+from\s+([\d.]+)\s+percent",
+        head,
+        re.I,
+    )
+    if swapped and _rate(swapped.group(1)) and _rate(swapped.group(2)):
+        return float(swapped.group(1)), float(swapped.group(2))
+    total = re.search(r"(?:total|overall) unemployment rate,?\s+at\s+([\d.]+)\s+percent", head, re.I)
+    if total and _rate(total.group(1)):
+        value = float(total.group(1))
+        nearby = head[total.start():total.start() + 160]
+        unchanged = re.search(r"unchanged", nearby, re.I)
+        return value, value if unchanged else None
+    same = re.search(r"unemployment rate remained at\s+([\d.]+)\s+percent", head, re.I)
+    if same and _rate(same.group(1)):
+        value = float(same.group(1))
+        return value, value
+    overall = re.search(r"overall unemployment\.?\s*rate,?\s+([\d.]+)\s+percent", head, re.I)
+    if overall and _rate(overall.group(1)):
+        return float(overall.group(1)), None
+    lead = re.search(
+        r"the unemployment rate,?\s+(?:was |at |changed little at |edged (?:up|down) to |decreased to |declined to |rose to |fell to |increased to )?([\d.]+)\s+percent",
+        head,
+        re.I,
+    )
+    if lead and _rate(lead.group(1)):
+        value = float(lead.group(1))
+        unchanged = re.search(r"unemployment rate.{0,90}unchanged", head, re.I)
+        return value, value if unchanged else None
+    return None
+
+
+def _rate(value: str) -> bool:
+    try:
+        number = float(value)
+    except ValueError:
+        return False
+    return 2 <= number <= 20
+
+
 def parse_unemployment_text(text: str) -> dict | None:
-    released = loose_release_date(text)
-    titled = release_title(text)
-    plain = strip_html(text) if "<html" in text[:500].lower() or "<table" in text[:2000].lower() else text
-    plain = re.sub(r"(\d)\s+\.\s*(\d)", r"\1.\2", plain)
+    plain = strip_html(text) if "<html" in text[:800].lower() or "<table" in text[:2000].lower() else text
+    plain = plain.replace("\u00ad", "")
+    plain = re.sub(r"(\d)\$(\d)", r"\g<1>6\2", plain)
+    plain = re.sub(r"(\d)\s*\.\s*(\d)", r"\1.\2", plain)
+    released = loose_release_date(plain)
+    titled = release_title(plain)
     numbers = None
     for matched in re.finditer(r"Unemployment rates", plain, re.I):
         window = plain[matched.end():matched.end() + 2500]
@@ -382,8 +453,12 @@ def parse_unemployment_text(text: str) -> dict | None:
             if chosen:
                 numbers = chosen
     pair = levels_and_change(numbers) if numbers else None
+    lead = lead_unemployment(plain)
     prose_only = False
-    if pair is None and released is not None:
+    if pair is None and lead:
+        pair = lead
+        prose_only = True
+    elif pair is None and released is not None:
         prose_rate = re.search(
             r"unemployment rate,?\s+(?:at |was )([\d.]+)\s+percent",
             plain,
@@ -412,20 +487,28 @@ def parse_unemployment_text(text: str) -> dict | None:
         "previous_month": previous_month,
         "previous": previous,
     }
-    prose_rate = re.search(
-            r"unemployment rate,?\s+(?:at |changed little at |was little changed at |was |decreased to |declined to |edged (?:up|down) to |fell to |rose to )([\d.]+)\s+percent",
-        plain,
-        re.I,
-    )
-    if prose_rate:
-        stated = float(prose_rate.group(1))
-        if 2 <= stated <= 25 and abs(stated - parsed["current"]) > 0.05:
+    lead = lead_unemployment(plain)
+    if lead:
+        stated, stated_previous = lead
+        if parsed["previous"] is None or abs(stated - parsed["current"]) > 0.15:
+            table_previous = parsed["previous"]
             parsed["current"] = stated
-            if re.search(r"unemployment rate.{0,80}unchanged", plain, re.I):
-                parsed["previous"] = stated
+            if stated_previous is not None:
+                parsed["previous"] = stated_previous
+            elif table_previous is not None and abs(table_previous - stated) <= 1.5 and abs(parsed.get("current", stated) - stated) < 0.01:
+                parsed["previous"] = table_previous
             else:
-                parsed["previous"] = None
-            parsed["month"] = month
+                parsed["previous"] = stated_previous
+    year = parsed["year"]
+    if year < 2020 and parsed["current"] > 11.5:
+        return None
+    if (
+        year not in {2020, 2021}
+        and parsed["previous"] is not None
+        and abs(parsed["current"] - parsed["previous"]) > 1.5
+        and lead is None
+    ):
+        return None
     payroll_change_printed = printed_payroll_change(plain)
     if payroll_change_printed:
         parsed["payroll_current"], parsed["payroll_previous"] = payroll_change_printed
@@ -564,6 +647,7 @@ def parse_bea_html(html: str, url: str) -> dict | None:
     text = strip_html(html)
     titled = release_title(text)
     marker = -1
+    column_months: list[int] = []
     lowered = text.lower()
     for match in re.finditer(r"percent change from month one year ago", lowered):
         excluding = lowered.find("excluding food and energy", match.start())
@@ -577,6 +661,14 @@ def parse_bea_html(html: str, url: str) -> dict | None:
             month = parse_month_token(token)
             if month:
                 headers.append(month)
+        after = []
+        for token in re.findall(r"[A-Za-z.]+", text[marker:marker + 700]):
+            month = parse_month_token(token)
+            if month:
+                after.append(month)
+            elif after and token.lower() not in {"r", "p"}:
+                break
+        column_months = after if len(after) >= 3 else []
         lines = text[marker:marker + 3500].splitlines()
         for index, line in enumerate(lines):
             if "excluding food and energy" not in line.lower():
@@ -636,7 +728,9 @@ def parse_bea_html(html: str, url: str) -> dict | None:
         }
     title_year = titled[0] if titled else 0
     title_month = titled[1] if titled else None
-    if title_month:
+    if len(numbers) >= 2 and len(column_months) >= 3:
+        current_month = column_months[min(len(numbers), len(column_months)) - 1]
+    elif title_month:
         current_month = title_month
     elif headers:
         current_month = headers[-1]
@@ -658,6 +752,57 @@ def parse_bea_html(html: str, url: str) -> dict | None:
         "current": {"year": current_year, "month": current_month, "value": current_value},
         "previous": previous,
     }
+
+
+def parse_bea_pdf(payload: bytes, page_url: str) -> dict | None:
+    from pypdf import PdfReader
+    import io
+    reader = PdfReader(io.BytesIO(payload))
+    text = "\n".join((page.extract_text() or "") for page in reader.pages)
+    released = loose_release_date(text)
+    titled = re.search(r"PERSONAL INCOME AND OUTLAYS:\s+([A-Za-z]+)\s+(\d{4})", text, re.I)
+    if not titled:
+        titled = re.search(r"Personal Income and Outlays,?\s+([A-Za-z]+)\s+(\d{4})", text, re.I)
+    if released is None or titled is None or parse_month_token(titled.group(1)) is None:
+        return None
+    series = None
+    for matched in re.finditer(r"PCE excluding food and energy[^\n]*", text, re.I):
+        numbers = [float(item) for item in re.findall(r"-?\d+\.\d+", matched.group(0))]
+        if len(numbers) >= 4 and all(-1 <= item <= 15 for item in numbers):
+            series = numbers
+    if not series:
+        return None
+    month = parse_month_token(titled.group(1))
+    year = int(titled.group(2))
+    previous_year, previous_month = add_months(year, month, -1)
+    return {
+        "released": released.isoformat(),
+        "url": page_url,
+        "readable": True,
+        "current": {"year": year, "month": month, "value": series[-1]},
+        "previous": {"year": previous_year, "month": previous_month, "value": series[-2]},
+    }
+
+
+def parse_linked_bea_pdf(html: str, page_url: str, cache: Path) -> dict | None:
+    matched = re.search(r'href="([^"]+pi\d{4}[^"]*\.pdf)"', html, re.I)
+    if not matched:
+        matched = re.search(r'href="([^"]+/pi[^"]+\.pdf)"', html, re.I)
+    if not matched:
+        return None
+    href = matched.group(1)
+    pdf_url = href if href.startswith("http") else "https://www.bea.gov" + href
+    dest = Path("/tmp/bea-pdfs") / f"{cache.stem}.pdf"
+    dest.parent.mkdir(exist_ok=True)
+    if not dest.exists() or dest.stat().st_size < 1000:
+        payload = http_get(pdf_url, timeout=40)
+        if not payload or not payload.startswith(b"%PDF"):
+            return None
+        dest.write_bytes(payload)
+    try:
+        return parse_bea_pdf(dest.read_bytes(), page_url)
+    except Exception:
+        return None
 
 
 def fetch_bea() -> list[dict]:
@@ -692,7 +837,11 @@ def fetch_bea() -> list[dict]:
             html = download_bea(url, cache)
         if not html:
             return None
-        return parse_bea_html(html, url)
+        parsed = parse_bea_html(html, url)
+        if parsed and parsed.get("readable"):
+            return parsed
+        pdf_parsed = parse_linked_bea_pdf(html, url, cache)
+        return pdf_parsed or parsed
 
     releases = []
     with ThreadPoolExecutor(max_workers=12) as pool:
@@ -804,7 +953,7 @@ def ingest_fraser(calendar_dates: list[date]) -> None:
                 store(
                     BLS_CACHE / f"{release_day.isoformat()}.json",
                     {"released": release_day.isoformat(), "unreadable": True, "source_url": url},
-                    overwrite=False,
+                    overwrite=True,
                 )
             return name, "unparsed"
         if release_day and abs((date.fromisoformat(parsed["released"]) - release_day).days) > 21:
@@ -837,6 +986,15 @@ def load_unemployment_cache() -> list[dict]:
         if payload.get("released") and (payload.get("current") is not None or payload.get("unreadable")):
             found.append(payload)
     found.sort(key=lambda item: item["released"])
+    readable_days = [date.fromisoformat(item["released"]) for item in found if item.get("current") is not None]
+    kept = []
+    for item in found:
+        if item.get("unreadable"):
+            day = date.fromisoformat(item["released"])
+            if any(0 <= (day - other).days <= 10 for other in readable_days):
+                continue
+        kept.append(item)
+    found = kept
     collapsed = []
     for item in found:
         if collapsed and collapsed[-1]["released"] == item["released"]:
@@ -1051,14 +1209,16 @@ def main() -> None:
         kind: {reason: len(ids) for reason, ids in bucket.items()}
         for kind, bucket in reasons.items()
     }
-    payload = {
-        "meetings": output,
-        "gaps": gap_counts,
-        "jobs": {
-            "archive_corrections": corrections,
-            "unconfirmed_generated_dates": unconfirmed,
-        },
-    }
+    # The site reads this file. Only the confirmed 7 November 2024 prints are
+    # published. Other meetings keep the three-row table with empty cells until
+    # each release has been checked. The extraction above stays in this script.
+    published = {}
+    for meeting_id, rows in output.items():
+        if meeting_id == "2024-11-07":
+            published[meeting_id] = rows
+            continue
+        published[meeting_id] = [blank_row(item["name"]) for item in rows]
+    payload = {"meetings": published}
     OUT.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
     print("meetings", len(output), flush=True)
     for label, ids in (

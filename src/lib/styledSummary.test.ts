@@ -140,7 +140,7 @@ describe("styled summary coverage", () => {
     expect(presentedSummary(byId.get("2020-03-19")!, buildBrief(byId.get("2020-03-19")!, { id: "2020-03-19", texts: {} }, { updated: "" }))).toBeNull();
   });
 
-  it("renders September 2024 from the statement and the releases already public that day", () => {
+  it("renders September 2024 from the statement and leaves unverified macro cells blank", () => {
     const meeting = byId.get("2024-09-18");
     if (!meeting) throw new Error("missing meeting");
     const summary = presentedSummary(meeting, buildBrief(meeting, september as MeetingDocument, { updated: "2026-12-16" }));
@@ -150,48 +150,27 @@ describe("styled summary coverage", () => {
     expect(summary.reasons.judgment.length).toBeGreaterThan(0);
     expect(summary.vote).toMatchObject({ yes: 11, no: 1 });
     expect(summary.vote.dissents.some((item) => item.name.includes("Bowman"))).toBe(true);
-    expect(summary.macro.rows.find((row) => row.name === "失业率")).toMatchObject({
-      period: "2024 年 8 月",
-      current: "4.2%",
-      previous: "4.3%",
-      change: "-0.1 个百分点",
-      releasedOn: "2024-09-06",
-    });
-    expect(summary.macro.rows.find((row) => row.name === "新增非农就业")?.current).toBe("+14.2 万人");
-    expect(summary.macro.rows.find((row) => row.name === "核心 PCE 同比")?.current).toBe("2.6%");
+    expect(summary.macro.rows.map((row) => row.name)).toEqual(["核心 PCE 同比", "失业率", "新增非农就业"]);
+    for (const row of summary.macro.rows) {
+      expect(row.current).toBe("");
+      expect(row.previous).toBe("");
+      expect(row.change).toBe("");
+      expect(row.releasedOn).toBe("");
+    }
   });
 
-  it("uses the BEA release that was current on later meeting dates", () => {
+  it("publishes confirmed pre-meeting figures only for November 2024", () => {
     const rows = (premeetingMacro as { meetings: Record<string, { name: string; period: string; current: string; previous: string; change: string; releasedOn: string }[]> }).meetings;
-    expect(rows["2025-06-18"].find((row) => row.name === "核心 PCE 同比")).toMatchObject({
-      period: "2025 年 4 月",
-      current: "2.5%",
-      releasedOn: "2025-05-30",
-    });
-    expect(rows["2026-12-09"].find((row) => row.name === "核心 PCE 同比")).toMatchObject({
-      period: "2026 年 10 月",
-      current: "3.3%",
-      releasedOn: "2026-11-25",
-    });
-    expect(rows["2024-12-18"].find((row) => row.name === "失业率")).toMatchObject({
-      period: "2024 年 11 月",
-      current: "4.2%",
-      previous: "4.1%",
-      releasedOn: "2024-12-06",
-    });
-    expect(rows["2025-01-29"].find((row) => row.name === "失业率")).toMatchObject({
-      period: "2024 年 12 月",
-      current: "4.1%",
-      previous: "4.2%",
-      change: "-0.1 个百分点",
-      releasedOn: "2025-01-10",
-    });
-    expect(rows["2019-03-20"].find((row) => row.name === "核心 PCE 同比")).toMatchObject({
-      period: "2018 年 12 月",
-      current: "1.9%",
-      previous: "1.9%",
-      releasedOn: "2019-03-01",
-    });
+    const filled = Object.entries(rows).filter(([, items]) => items.some((row) => row.current));
+    expect(filled.map(([id]) => id)).toEqual(["2024-11-07"]);
+    expect(rows["2024-11-07"].map((row) => [row.name, row.period, row.current, row.previous, row.change, row.releasedOn])).toEqual([
+      ["核心 PCE 同比", "2024 年 9 月", "2.7%", "2.7%", "0.0 个百分点", "2024-10-31"],
+      ["失业率", "2024 年 10 月", "4.1%", "4.1%", "0.0 个百分点", "2024-11-01"],
+      ["新增非农就业", "2024 年 10 月", "+1.2 万人", "+22.3 万人", "-21.1 万人", "2024-11-01"],
+    ]);
+    for (const id of ["2024-09-18", "2024-12-18", "2025-01-29", "2019-03-20"]) {
+      expect(rows[id].every((row) => row.current === "" && row.previous === "" && row.change === "")).toBe(true);
+    }
   });
 });
 
