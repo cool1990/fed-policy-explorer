@@ -162,7 +162,7 @@ describe("styled summary coverage", () => {
   });
 
   it("uses the BEA release that was current on later meeting dates", () => {
-    const rows = (premeetingMacro as { meetings: Record<string, { name: string; period: string; current: string; releasedOn: string }[]> }).meetings;
+    const rows = (premeetingMacro as { meetings: Record<string, { name: string; period: string; current: string; previous: string; change: string; releasedOn: string }[]> }).meetings;
     expect(rows["2025-06-18"].find((row) => row.name === "核心 PCE 同比")).toMatchObject({
       period: "2025 年 4 月",
       current: "2.5%",
@@ -178,6 +178,19 @@ describe("styled summary coverage", () => {
       current: "4.2%",
       previous: "4.1%",
       releasedOn: "2024-12-06",
+    });
+    expect(rows["2025-01-29"].find((row) => row.name === "失业率")).toMatchObject({
+      period: "2024 年 12 月",
+      current: "4.1%",
+      previous: "4.2%",
+      change: "-0.1 个百分点",
+      releasedOn: "2025-01-10",
+    });
+    expect(rows["2019-03-20"].find((row) => row.name === "核心 PCE 同比")).toMatchObject({
+      period: "2018 年 12 月",
+      current: "1.9%",
+      previous: "1.9%",
+      releasedOn: "2019-03-01",
     });
   });
 });

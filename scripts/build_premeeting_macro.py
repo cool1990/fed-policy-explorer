@@ -23,6 +23,7 @@ import json
 import os
 import re
 import ssl
+import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
@@ -254,6 +255,17 @@ def strip_html(html: str) -> str:
     return text.replace("&nbsp;", " ").replace("&#160;", " ")
 
 
+def loose_release_date(text: str) -> date | None:
+    found = embargo_date(text)
+    if found:
+        return found
+    for token, day, year in re.findall(r"([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})", text[:1800]):
+        month = parse_month_token(token)
+        if month:
+            return date(int(year), month, int(day))
+    return None
+
+
 def embargo_date(text: str) -> date | None:
     index = text.upper().find("EMBARGOED UNTIL")
     if index < 0:
@@ -305,19 +317,21 @@ def rate_numbers(chunk: str) -> list[float]:
 
 
 def usable_rates(found: list[float]) -> list[float] | None:
-    pair = levels_and_change([item for item in found if abs(item) < 30][:8])
+    cleaned = [item for item in found if abs(item) < 30]
+    pair = levels_and_change(cleaned)
     if not pair:
         return None
     current, previous = pair
-    if 2 <= current <= 25 and 2 <= previous <= 25:
-        return [item for item in found if abs(item) < 30][:8]
+    if 2 <= current <= 25 and 2 <= previous <= 25 and abs(current - previous) <= 15:
+        return cleaned
     return None
 
 
 def parse_unemployment_text(text: str) -> dict | None:
-    released = embargo_date(text)
+    released = loose_release_date(text)
     titled = release_title(text)
     plain = strip_html(text) if "<html" in text[:500].lower() or "<table" in text[:2000].lower() else text
+    plain = re.sub(r"(\d)\s+\.\s*(\d)", r"\1.\2", plain)
     numbers = None
     for matched in re.finditer(r"Unemployment rates", plain, re.I):
         window = plain[matched.end():matched.end() + 2500]
@@ -368,6 +382,19 @@ def parse_unemployment_text(text: str) -> dict | None:
             if chosen:
                 numbers = chosen
     pair = levels_and_change(numbers) if numbers else None
+    prose_only = False
+    if pair is None and released is not None:
+        prose_rate = re.search(
+            r"unemployment rate,?\s+(?:at |was )([\d.]+)\s+percent",
+            plain,
+            re.I,
+        )
+        if prose_rate:
+            stated = float(prose_rate.group(1))
+            if 2 <= stated <= 25:
+                unchanged = re.search(r"unemployment rate.{0,80}unchanged", plain, re.I)
+                pair = (stated, stated if unchanged else None)
+                prose_only = True
     if released is None or pair is None:
         return None
     current, previous = pair
@@ -376,7 +403,7 @@ def parse_unemployment_text(text: str) -> dict | None:
     else:
         year, month = add_months(released.year, released.month, -1)
     previous_year, previous_month = add_months(year, month, -1)
-    return {
+    parsed = {
         "released": released.isoformat(),
         "year": year,
         "month": month,
@@ -385,6 +412,35 @@ def parse_unemployment_text(text: str) -> dict | None:
         "previous_month": previous_month,
         "previous": previous,
     }
+    prose_rate = re.search(
+            r"unemployment rate,?\s+(?:at |changed little at |was little changed at |was |decreased to |declined to |edged (?:up|down) to |fell to |rose to )([\d.]+)\s+percent",
+        plain,
+        re.I,
+    )
+    if prose_rate:
+        stated = float(prose_rate.group(1))
+        if 2 <= stated <= 25 and abs(stated - parsed["current"]) > 0.05:
+            parsed["current"] = stated
+            if re.search(r"unemployment rate.{0,80}unchanged", plain, re.I):
+                parsed["previous"] = stated
+            else:
+                parsed["previous"] = None
+            parsed["month"] = month
+    payroll_change_printed = printed_payroll_change(plain)
+    if payroll_change_printed:
+        parsed["payroll_current"], parsed["payroll_previous"] = payroll_change_printed
+    return parsed
+
+
+def printed_payroll_change(text: str) -> tuple[float, float] | None:
+    """Over-the-month payroll changes, in thousands, from the same release."""
+    index = text.lower().find("over-the-month change")
+    window = text[index:index + 900] if index >= 0 else text
+    for matched in re.finditer(r"Total nonfarm\s*\|([^\n]+)", window, re.I):
+        numbers = [float(item) for item in re.findall(r"-?\d+\.?\d*", matched.group(1))]
+        if 2 <= len(numbers) <= 8 and all(abs(item) < 5000 for item in numbers):
+            return numbers[-1], numbers[-2]
+    return None
 
 
 def candidate_days(day: date) -> list[date]:
@@ -507,7 +563,12 @@ def parse_bea_html(html: str, url: str) -> dict | None:
         return None
     text = strip_html(html)
     titled = release_title(text)
-    marker = text.lower().find("percent change from month one year ago")
+    marker = -1
+    lowered = text.lower()
+    for match in re.finditer(r"percent change from month one year ago", lowered):
+        excluding = lowered.find("excluding food and energy", match.start())
+        if 0 <= excluding - match.start() <= 2500:
+            marker = match.start()
     numbers: list[float] = []
     headers: list[int] = []
     if marker >= 0:
@@ -516,14 +577,14 @@ def parse_bea_html(html: str, url: str) -> dict | None:
             month = parse_month_token(token)
             if month:
                 headers.append(month)
-        lines = text[marker:marker + 2200].splitlines()
+        lines = text[marker:marker + 3500].splitlines()
         for index, line in enumerate(lines):
             if "excluding food and energy" not in line.lower():
                 continue
-            numbers = [float(item) for item in re.findall(r"-?\d+\.\d+", line)]
+            numbers = [float(item) for item in re.findall(r"-?\d*\.\d+", line)]
             for extra in lines[index + 1:index + 40]:
                 stripped = extra.strip()
-                if re.fullmatch(r"-?\d+\.\d+", stripped):
+                if re.fullmatch(r"-?\d*\.\d+", stripped):
                     numbers.append(float(stripped))
                 elif stripped == "":
                     continue
@@ -577,6 +638,8 @@ def parse_bea_html(html: str, url: str) -> dict | None:
     title_month = titled[1] if titled else None
     if title_month:
         current_month = title_month
+    elif headers:
+        current_month = headers[-1]
     if current_month is None:
         return {"released": released.isoformat(), "url": url, "readable": False}
     if title_year:
@@ -610,6 +673,11 @@ def fetch_bea() -> list[dict]:
     jobs.append((
         "https://www.bea.gov/news/2026/personal-income-and-outlays-october-and-november-2025",
         BEA_CACHE / "combined-2025-10-11.html",
+        None,
+    ))
+    jobs.append((
+        "https://www.bea.gov/news/2019/personal-income-and-outlays-december-2018-personal-income-january-2019",
+        BEA_CACHE / "combined-2018-12.html",
         None,
     ))
 
@@ -685,6 +753,100 @@ def payroll_change(levels: list[tuple[int, int, float]]) -> dict | None:
     }
 
 
+def pdf_text(path: Path) -> str:
+    from pypdf import PdfReader
+    reader = PdfReader(str(path))
+    return "\n".join((page.extract_text() or "") for page in reader.pages[:12])
+
+
+def ingest_fraser(calendar_dates: list[date]) -> None:
+    """Read monthly Employment Situation PDFs from FRASER for 1966–2018."""
+    BLS_CACHE.mkdir(exist_ok=True)
+    folder = Path("/tmp/fraser-empsit")
+    folder.mkdir(exist_ok=True)
+    expected: dict[tuple[int, int], date] = {}
+    for day in calendar_dates:
+        year, month = add_months(day.year, day.month, -1)
+        expected[(year, month)] = day
+    jobs = []
+    year, month = 1966, 1
+    while (year, month) <= (2018, 12):
+        jobs.append((year, month))
+        year, month = add_months(year, month, 1)
+
+    counts = {"ok": 0, "missing": 0, "unparsed": 0, "unreadable": 0}
+    write_lock = threading.Lock()
+
+    def store(path: Path, payload: dict, overwrite: bool) -> None:
+        with write_lock:
+            if path.exists() and not overwrite:
+                return
+            path.write_text(json.dumps(payload), encoding="utf-8")
+
+    def one_locked(item: tuple[int, int]):
+        ref_year, ref_month = item
+        name = f"{ref_year}{ref_month:02d}"
+        dest = folder / f"{name}.pdf"
+        url = f"https://fraser.stlouisfed.org/files/docs/releases/bls/bls_employnews_{name}.pdf"
+        if not dest.exists() or dest.stat().st_size < 1000:
+            payload = http_get(url, timeout=40)
+            if not payload or not payload.startswith(b"%PDF"):
+                return name, "missing"
+            dest.write_bytes(payload)
+        try:
+            text = pdf_text(dest)
+        except Exception:
+            return name, "unreadable"
+        parsed = parse_unemployment_text(text)
+        release_day = expected.get((ref_year, ref_month))
+        if parsed is None:
+            if release_day:
+                store(
+                    BLS_CACHE / f"{release_day.isoformat()}.json",
+                    {"released": release_day.isoformat(), "unreadable": True, "source_url": url},
+                    overwrite=False,
+                )
+            return name, "unparsed"
+        if release_day and abs((date.fromisoformat(parsed["released"]) - release_day).days) > 21:
+            parsed["released"] = release_day.isoformat()
+        parsed["source_url"] = url
+        store(BLS_CACHE / f"{parsed['released']}.json", parsed, overwrite=True)
+        return name, "ok"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(one_locked, item) for item in jobs]
+        done = 0
+        for future in as_completed(futures):
+            _name, status = future.result()
+            counts[status] = counts.get(status, 0) + 1
+            done += 1
+            if done % 80 == 0:
+                print("fraser", done, "/", len(jobs), counts, flush=True)
+    print("fraser", counts, flush=True)
+
+
+def load_unemployment_cache() -> list[dict]:
+    found = []
+    if not BLS_CACHE.exists():
+        return found
+    for path in BLS_CACHE.glob("*.json"):
+        try:
+            payload = json.loads(path.read_text())
+        except json.JSONDecodeError:
+            continue
+        if payload.get("released") and (payload.get("current") is not None or payload.get("unreadable")):
+            found.append(payload)
+    found.sort(key=lambda item: item["released"])
+    collapsed = []
+    for item in found:
+        if collapsed and collapsed[-1]["released"] == item["released"]:
+            if item.get("current") is not None and collapsed[-1].get("unreadable"):
+                collapsed[-1] = item
+            continue
+        collapsed.append(item)
+    return collapsed
+
+
 def main() -> None:
     meetings = json.loads(MEETINGS.read_text())
     calendar, generated = load_release_dates()
@@ -700,8 +862,12 @@ def main() -> None:
         "last", readable[-1]["released"] if readable else None,
         flush=True,
     )
+    print("fraser employment situation...", flush=True)
+    ingest_fraser(calendar)
+    os.environ["SKIP_WAYBACK"] = "1"
     print("jobs archives...", flush=True)
     pages = load_jobs_pages(calendar + generated)
+    unemployment_releases = load_unemployment_cache()
     jobs = []
     corrections = []
     unconfirmed = []
@@ -807,10 +973,28 @@ def main() -> None:
                 rows.append(blank_row("新增非农就业"))
                 mark("payroll", meeting["id"], "决策前没有已结束的非农就业月度样本")
         else:
-            rows.append(blank_row("新增非农就业"))
-            mark("payroll", meeting["id"], "这次就业形势发布日已确定，但没有对应的月度就业人数样本")
-        page = release["page"] if release else None
-        if page and date.fromisoformat(page["released"]) <= decision:
+            printed = release["page"] if release and release.get("page") else None
+            if printed and printed.get("payroll_current") is not None:
+                current_change = printed["payroll_current"]
+                previous_change = printed.get("payroll_previous")
+                year, month = add_months(date.fromisoformat(printed["released"]).year, date.fromisoformat(printed["released"]).month, -1)
+                rows.append(row(
+                    "新增非农就业",
+                    period_label(year, month),
+                    wan(current_change),
+                    wan(previous_change) if previous_change is not None else "",
+                    wan(current_change - previous_change) if previous_change is not None else "",
+                    printed["released"],
+                    printed.get("source_url") or bls_url(date.fromisoformat(printed["released"])),
+                ))
+            else:
+                rows.append(blank_row("新增非农就业"))
+                mark("payroll", meeting["id"], "这次就业形势发布日已确定，但没有对应的月度就业人数样本，新闻稿里也没有印出变动")
+        page = latest_on_or_before(unemployment_releases, decision, key=lambda item: date.fromisoformat(item["released"]))
+        if page and page.get("unreadable"):
+            rows.append(blank_row("失业率"))
+            mark("unemployment", meeting["id"], "决策前最近一份就业形势新闻稿已读到，但没有读出失业率")
+        elif page and page.get("current") is not None and date.fromisoformat(page["released"]) <= decision:
             previous = page.get("previous")
             rows.append(row(
                 "失业率",
