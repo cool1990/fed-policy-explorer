@@ -4,7 +4,7 @@ import { decisionSentence, decisionText, docLabel, formatLevel, kindLabel } from
 import type { MeetingBrief } from "../lib/brief";
 import { assessText } from "../lib/brief";
 import { StyledSummary } from "./StyledSummary";
-import { highlightForTab, paragraphHighlighted, styledSummaryFor, type SourceHighlight } from "../lib/styledSummary";
+import { highlightForTab, paragraphHighlighted, presentedSummary, type SourceHighlight } from "../lib/styledSummary";
 
 export interface MacroRow {
   name: string;
@@ -95,7 +95,7 @@ export function MeetingDrawer(props: Props) {
 
   const meeting = props.meeting;
   const standalone = !meeting ? props.event : null;
-  const styled = meeting ? styledSummaryFor(meeting.id) : null;
+  const styled = meeting ? presentedSummary(meeting, props.brief) : null;
   const statementHighlight = highlightForTab("statement", props.highlight);
   const minutesHighlight = highlightForTab("minutes", props.highlight);
   return (

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { assessText } from "./brief";
+import { assessText, buildBrief } from "./brief";
 import {
   highlightForTab,
   inSiteParagraphs,
+  isPolicyMeeting,
   officialLocation,
   paragraphHighlighted,
+  presentedSummary,
   resolveSource,
   styledSummaryFor,
   styledSummaryMarkdown,
@@ -13,6 +15,7 @@ import {
 import type { Meeting, MeetingDocument } from "../types";
 import meetingsJson from "../../public/data/meetings.json";
 import november from "../../public/data/docs/2024-11-07.json";
+import september from "../../public/data/docs/2024-09-18.json";
 
 const meetings = meetingsJson as Meeting[];
 const byId = new Map(meetings.map((meeting) => [meeting.id, meeting]));
@@ -76,41 +79,18 @@ describe("styled summary for November 2024", () => {
 
   it("keeps the three pre-meeting prints and leaves unverified comparisons blank", () => {
     expect(summary.macro.subtitle).toBe("截至 11 月 7 日决策时，最近一次公布的数值");
-    expect(summary.macro.rows).toEqual([
-      {
-        name: "核心 PCE 同比",
-        period: "2024 年 9 月",
-        current: "2.7%",
-        previous: "",
-        change: "",
-        releasedOn: "2024-10-31",
-        releaseUrl: "https://www.bea.gov/news/2024/personal-income-and-outlays-september-2024",
-      },
-      {
-        name: "失业率",
-        period: "2024 年 10 月",
-        current: "4.1%",
-        previous: "",
-        change: "",
-        releasedOn: "2024-11-01",
-        releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
-      },
-      {
-        name: "新增非农就业",
-        period: "2024 年 10 月",
-        current: "+1.2 万人",
-        previous: "",
-        change: "",
-        releasedOn: "2024-11-01",
-        releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
-      },
+    expect(summary.macro.rows.map((row) => [row.name, row.period, row.current, row.previous, row.change, row.releasedOn])).toEqual([
+      ["核心 PCE 同比", "2024 年 9 月", "2.7%", "2.7%", "0.0 个百分点", "2024-10-31"],
+      ["失业率", "2024 年 10 月", "4.1%", "4.1%", "0.0 个百分点", "2024-11-01"],
+      ["新增非农就业", "2024 年 10 月", "+1.2 万人", "+22.3 万人", "-21.1 万人", "2024-11-01"],
     ]);
+    expect(summary.macro.rows[0].releaseUrl).toBe("https://www.bea.gov/news/2024/personal-income-and-outlays-september-2024");
+    expect(summary.macro.rows[1].releaseUrl).toBe(summary.macro.rows[2].releaseUrl);
     const markdown = styledSummaryMarkdown(meeting, summary);
     expect(markdown).toContain("| 指标 / 统计期 | 本次 | 上次 | 变化 | 发布日期 |");
-    expect(markdown).toContain("2024-10-31");
+    expect(markdown).toContain("+22.3 万人");
     expect(markdown).not.toContain("2.87");
     expect(markdown).not.toContain("事后数据对照");
-    expect(markdown).toContain("| 核心 PCE 同比 2024 年 9 月 | 2.7% |  |  | 2024-10-31");
   });
 
   it("opens the in-site statement when the paragraphs exist, otherwise the official text", () => {
@@ -142,6 +122,36 @@ describe("styled summary for November 2024", () => {
     expect(macro).toBeLessThan(dissent);
     expect(markdown).toContain("12 票赞成 · 0 票反对");
     expect(markdown).not.toContain("未披露");
+  });
+});
+
+describe("styled summary coverage", () => {
+  it("uses the four-block summary for scheduled and unscheduled meetings only", () => {
+    const policy = meetings.filter(isPolicyMeeting);
+    const excluded = meetings.filter((meeting) => !isPolicyMeeting(meeting));
+    expect(policy).toHaveLength(899);
+    expect(excluded.map((meeting) => `${meeting.id} ${meeting.kind}`)).toEqual([
+      "2020-03-18 cancelled",
+      "2020-03-19 notation",
+      "2020-03-23 notation",
+      "2020-03-31 notation",
+      "2020-08-27 notation",
+      "2025-08-22 notation",
+    ]);
+    expect(presentedSummary(byId.get("2020-03-19")!, buildBrief(byId.get("2020-03-19")!, { id: "2020-03-19", texts: {} }, { updated: "" }))).toBeNull();
+  });
+
+  it("renders September 2024 from the statement and leaves unverified macro cells blank", () => {
+    const meeting = byId.get("2024-09-18");
+    if (!meeting) throw new Error("missing meeting");
+    const summary = presentedSummary(meeting, buildBrief(meeting, september as MeetingDocument, { updated: "2026-12-16" }));
+    if (!summary) throw new Error("missing summary");
+    expect(summary.decision.text).toBe("降息 50 个基点至 4.75%–5.00%");
+    expect(summary.reasons.expanded).toBe(true);
+    expect(summary.reasons.judgment.length).toBeGreaterThan(0);
+    expect(summary.vote).toMatchObject({ yes: 11, no: 1 });
+    expect(summary.vote.dissents.some((item) => item.name.includes("Bowman"))).toBe(true);
+    expect(summary.macro.rows.every((row) => row.current === "" && row.previous === "" && row.change === "" && row.releasedOn === "")).toBe(true);
   });
 });
 

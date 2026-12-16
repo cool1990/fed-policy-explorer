@@ -1,5 +1,7 @@
 import type { Meeting, MeetingDocument } from "../types";
+import type { MeetingBrief } from "./brief";
 import { assessText } from "./brief";
+import { formatLevel } from "./format";
 
 /**
  * Curated summaries for the meeting drawer. A meeting listed here uses this
@@ -116,8 +118,8 @@ const NOVEMBER_2024: StyledMeetingSummary = {
         name: "核心 PCE 同比",
         period: "2024 年 9 月",
         current: "2.7%",
-        previous: "",
-        change: "",
+        previous: "2.7%",
+        change: "0.0 个百分点",
         releasedOn: "2024-10-31",
         releaseUrl: "https://www.bea.gov/news/2024/personal-income-and-outlays-september-2024",
       },
@@ -125,8 +127,8 @@ const NOVEMBER_2024: StyledMeetingSummary = {
         name: "失业率",
         period: "2024 年 10 月",
         current: "4.1%",
-        previous: "",
-        change: "",
+        previous: "4.1%",
+        change: "0.0 个百分点",
         releasedOn: "2024-11-01",
         releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
       },
@@ -134,8 +136,8 @@ const NOVEMBER_2024: StyledMeetingSummary = {
         name: "新增非农就业",
         period: "2024 年 10 月",
         current: "+1.2 万人",
-        previous: "",
-        change: "",
+        previous: "+22.3 万人",
+        change: "-21.1 万人",
         releasedOn: "2024-11-01",
         releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
       },
@@ -211,6 +213,105 @@ export function releaseDayLabel(iso: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!match) return iso;
   return `${Number(match[2])} 月 ${Number(match[3])} 日`;
+}
+
+export function isPolicyMeeting(meeting: Meeting): boolean {
+  return meeting.kind === "scheduled" || meeting.kind === "unscheduled";
+}
+
+export function presentedSummary(meeting: Meeting, brief: MeetingBrief | null): StyledMeetingSummary | null {
+  const curated = styledSummaryFor(meeting.id);
+  if (curated) return curated;
+  if (!isPolicyMeeting(meeting) || !brief) return null;
+  return summaryFromBrief(meeting, brief);
+}
+
+function summaryFromBrief(meeting: Meeting, brief: MeetingBrief): StyledMeetingSummary {
+  const tally = brief.dissent.lines[0]?.text.match(/(\d+)\s*票赞成、(\d+)\s*票反对/);
+  const voteSource = tally ? citationSource(meeting, brief.dissent.lines[0]?.citations[0]) : null;
+  const reasonLines = brief.reasons.lines;
+  return {
+    meetingId: meeting.id,
+    decision: { text: policyDecisionText(meeting) },
+    reasons: {
+      judgment: reasonLines[0]?.text || "",
+      expanded: true,
+      passages: reasonLines.slice(1).map((line) => ({
+        text: line.text,
+        source: citationSource(meeting, line.citations[0]),
+      })).concat(reasonLines[0]?.citations[0] && reasonLines.length === 1
+        ? [{ text: "", source: citationSource(meeting, reasonLines[0].citations[0]) }]
+        : []),
+    },
+    macro: {
+      subtitle: `截至 ${decisionDateLabel(meeting.end)} 决策时，最近一次公布的数值`,
+      rows: ["核心 PCE 同比", "失业率", "新增非农就业"].map((name) => ({
+        name,
+        period: "",
+        current: "",
+        previous: "",
+        change: "",
+        releasedOn: "",
+        releaseUrl: "",
+      })),
+    },
+    vote: tally
+      ? {
+          yes: Number(tally[1]),
+          no: Number(tally[2]),
+          source: voteSource,
+          dissents: brief.dissent.lines.slice(1).map((line) => ({
+            name: line.text,
+            alternative: "",
+            reason: "",
+            source: citationSource(meeting, line.citations[0]),
+          })),
+        }
+      : { yes: null, no: null, source: null, dissents: [] },
+  };
+}
+
+export function policyDecisionText(meeting: Meeting): string {
+  if (meeting.decision_status !== "verified") return "";
+  if (meeting.decision === "hold") {
+    const level = meeting.after || meeting.before;
+    return level ? `维持 ${formatLevel(level)} 不变` : "维持利率不变";
+  }
+  if (meeting.decision !== "hike" && meeting.decision !== "cut") return "";
+  const verb = meeting.decision === "hike" ? "加息" : "降息";
+  const size = meeting.delta_bp == null ? "" : `${formatSize(meeting.delta_bp)} 个基点`;
+  const target = meeting.after ? formatLevel(meeting.after) : "";
+  if (size && target) return `${verb} ${size}至 ${target}`;
+  if (size) return `${verb} ${size}`;
+  if (target) return `${verb}至 ${target}`;
+  return verb;
+}
+
+function formatSize(delta: number): string {
+  const magnitude = Math.abs(delta);
+  return Number.isInteger(magnitude) ? String(magnitude) : String(magnitude);
+}
+
+function decisionDateLabel(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return iso;
+  return `${Number(match[1])} 年 ${Number(match[2])} 月 ${Number(match[3])} 日`;
+}
+
+function citationSource(meeting: Meeting, citation: { doc: string; paragraph?: number | null } | undefined): TextSource | null {
+  if (!citation) return null;
+  const doc = meeting.documents.find((item) => item.type === citation.doc && item.url);
+  const released = doc?.release_date ? releaseDayLabel(doc.release_date) : "";
+  const kind = citation.doc === "minutes" || citation.doc === "historical_minutes" ? "纪要" : "声明";
+  const paragraph = citation.paragraph ?? null;
+  const allowed = ["statement", "minutes", "historical_minutes", "policy_actions", "press_conference"];
+  return {
+    doc: (allowed.includes(citation.doc) ? citation.doc : "statement") as SummaryDocument,
+    paragraphs: paragraph ? { start: paragraph, end: paragraph } : undefined,
+    label: released ? `${released}${kind}` : kind,
+    locator: paragraph ? `第 ${paragraph} 段` : undefined,
+    officialUrl: doc?.url || meeting.source_url,
+  };
 }
 
 export function sourceCaption(source: TextSource): string {

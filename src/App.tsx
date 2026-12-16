@@ -10,7 +10,7 @@ import { buildSearch, formatMetricToken, parseMetricToken, parseView } from "./l
 import { indexPoints, levelOn, monthReading, onOrBefore } from "./lib/lookup";
 import { buildPlotLayers, formatEventFlags, parseEventFlags } from "./lib/eventFlags";
 import { briefMarkdown, buildBrief } from "./lib/brief";
-import { styledSummaryFor, styledSummaryMarkdown, type SourceHighlight } from "./lib/styledSummary";
+import { presentedSummary, styledSummaryMarkdown, type SourceHighlight } from "./lib/styledSummary";
 import { buildMacroComparisons } from "./lib/macroComparison";
 import { buildCycles, cycleWindow } from "./lib/cycles";
 import { measureSpan } from "./lib/measure";
@@ -415,8 +415,8 @@ export function App() {
         <button type="button" onClick={() => downloadText("view.csv", csvFor(view, effr, showMonthly, indicators))}>导出 CSV</button>
         <button type="button" onClick={() => {
           if (!selectedMeeting) return;
-          const styled = styledSummaryFor(selectedMeeting.id);
-          const text = styled ? styledSummaryMarkdown(selectedMeeting, styled) : brief ? briefMarkdown(selectedMeeting, brief) : "";
+          const presented = brief ? presentedSummary(selectedMeeting, brief) : null;
+          const text = presented ? styledSummaryMarkdown(selectedMeeting, presented) : brief ? briefMarkdown(selectedMeeting, brief) : "";
           if (text) downloadText(`${selectedMeeting.id}.md`, text);
         }}>导出总结</button>
       </div>

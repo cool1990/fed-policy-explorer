@@ -22,13 +22,13 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
       <h2>会议总结</h2>
       <section className="decision-line" data-testid="summary-decision">
         <span>利率决议</span>
-        <strong>{summary.decision.text}</strong>
+        <strong>{summary.decision.text || "未核实"}</strong>
       </section>
       <section data-testid="summary-reasons" data-expanded={summary.reasons.expanded ? "true" : "false"}>
         <h3>决策理由</h3>
-        <p className="judgment">{summary.reasons.judgment}</p>
+        {summary.reasons.judgment ? <p className="judgment">{summary.reasons.judgment}</p> : null}
         <ReasonBody expanded={summary.reasons.expanded}>
-          {summary.reasons.passages.map((passage) => (
+          {summary.reasons.passages.filter((passage) => passage.text).map((passage) => (
             <p key={passage.text} className="reason-copy">{passage.text}</p>
           ))}
           {sources.map((source) => (
@@ -39,6 +39,7 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
               </SourceControl>
             </p>
           ))}
+          {!summary.reasons.judgment && sources.length === 0 ? <p className="macro-note">暂无已核验的决策理由。</p> : null}
         </ReasonBody>
       </section>
       <section className="split" data-testid="summary-macro">
@@ -65,7 +66,9 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
                 <td>{row.previous}</td>
                 <td>{row.change}</td>
                 <td>
-                  <a href={row.releaseUrl} target="_blank" rel="noreferrer" title={row.releasedOn}>{releaseDayLabel(row.releasedOn)}</a>
+                  {row.releasedOn && row.releaseUrl ? (
+                    <a href={row.releaseUrl} target="_blank" rel="noreferrer" title={row.releasedOn}>{releaseDayLabel(row.releasedOn)}</a>
+                  ) : null}
                 </td>
               </tr>
             ))}
