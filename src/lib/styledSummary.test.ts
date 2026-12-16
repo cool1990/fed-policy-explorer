@@ -77,16 +77,40 @@ describe("styled summary for November 2024", () => {
   it("keeps the three pre-meeting prints and leaves unverified comparisons blank", () => {
     expect(summary.macro.subtitle).toBe("截至 11 月 7 日决策时，最近一次公布的数值");
     expect(summary.macro.rows).toEqual([
-      { name: "核心 PCE 同比", period: "2024 年 9 月", current: "2.7%", previous: "", change: "" },
-      { name: "失业率", period: "2024 年 10 月", current: "4.1%", previous: "", change: "" },
-      { name: "新增非农就业", period: "2024 年 10 月", current: "+1.2 万人", previous: "", change: "" },
+      {
+        name: "核心 PCE 同比",
+        period: "2024 年 9 月",
+        current: "2.7%",
+        previous: "",
+        change: "",
+        releasedOn: "2024-10-31",
+        releaseUrl: "https://www.bea.gov/news/2024/personal-income-and-outlays-september-2024",
+      },
+      {
+        name: "失业率",
+        period: "2024 年 10 月",
+        current: "4.1%",
+        previous: "",
+        change: "",
+        releasedOn: "2024-11-01",
+        releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
+      },
+      {
+        name: "新增非农就业",
+        period: "2024 年 10 月",
+        current: "+1.2 万人",
+        previous: "",
+        change: "",
+        releasedOn: "2024-11-01",
+        releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
+      },
     ]);
     const markdown = styledSummaryMarkdown(meeting, summary);
-    expect(markdown).toContain("| 指标 / 统计期 | 本次 | 上次 | 变化 |");
-    expect(markdown).not.toContain("发布日期");
+    expect(markdown).toContain("| 指标 / 统计期 | 本次 | 上次 | 变化 | 发布日期 |");
+    expect(markdown).toContain("2024-10-31");
     expect(markdown).not.toContain("2.87");
     expect(markdown).not.toContain("事后数据对照");
-    expect(markdown).toContain("| 核心 PCE 同比 2024 年 9 月 | 2.7% |  |  |");
+    expect(markdown).toContain("| 核心 PCE 同比 2024 年 9 月 | 2.7% |  |  | 2024-10-31");
   });
 
   it("opens the in-site statement when the paragraphs exist, otherwise the official text", () => {

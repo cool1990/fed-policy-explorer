@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { MeetingDocument } from "../types";
 import {
   inSiteParagraphs,
+  releaseDayLabel,
   resolveSource,
   sourceCaption,
   type StyledMeetingSummary,
@@ -50,6 +51,7 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
               <th>本次</th>
               <th>上次</th>
               <th>变化</th>
+              <th>发布日期</th>
             </tr>
           </thead>
           <tbody>
@@ -62,6 +64,9 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
                 <td>{row.current}</td>
                 <td>{row.previous}</td>
                 <td>{row.change}</td>
+                <td>
+                  <a href={row.releaseUrl} target="_blank" rel="noreferrer" title={row.releasedOn}>{releaseDayLabel(row.releasedOn)}</a>
+                </td>
               </tr>
             ))}
           </tbody>
