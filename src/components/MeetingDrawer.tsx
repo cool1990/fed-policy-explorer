@@ -136,7 +136,7 @@ export function MeetingDrawer(props: Props) {
             )}
             {props.tab === "summary" && props.docState === "ready" && (
               styled
-                ? <StyledSummary summary={styled} document={props.document} onHighlight={props.onHighlight} macro={props.macro} />
+                ? <StyledSummary summary={styled} document={props.document} onHighlight={props.onHighlight} />
                 : <Summary brief={props.brief} onHighlight={props.onHighlight} />
             )}
             {props.tab === "statement" && (

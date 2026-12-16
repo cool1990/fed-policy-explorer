@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
 import type { MeetingDocument } from "../types";
-import type { MacroRow } from "./MeetingDrawer";
-import { statisticalPeriod } from "../lib/macroComparison";
 import {
   inSiteParagraphs,
   resolveSource,
@@ -13,11 +11,10 @@ import {
 interface Props {
   summary: StyledMeetingSummary;
   document: MeetingDocument | null;
-  macro: MacroRow[];
   onHighlight: (doc: string, paragraph: number | null, quote: string, paragraphEnd?: number | null) => void;
 }
 
-export function StyledSummary({ summary, document, macro, onHighlight }: Props) {
+export function StyledSummary({ summary, document, onHighlight }: Props) {
   const sources = uniqueSources(summary.reasons.passages.map((passage) => passage.source));
   return (
     <article className="styled-summary" data-testid="styled-summary">
@@ -45,7 +42,7 @@ export function StyledSummary({ summary, document, macro, onHighlight }: Props) 
       </section>
       <section className="split" data-testid="summary-macro">
         <h3>会前宏观数据</h3>
-        <p className="macro-note">{summary.macro.note}</p>
+        <p className="macro-note">{summary.macro.subtitle}</p>
         <table className="pre-macro">
           <thead>
             <tr>
@@ -53,20 +50,18 @@ export function StyledSummary({ summary, document, macro, onHighlight }: Props) 
               <th>本次</th>
               <th>上次</th>
               <th>变化</th>
-              <th>发布日期</th>
             </tr>
           </thead>
           <tbody>
-            {macro.map((row) => (
+            {summary.macro.rows.map((row) => (
               <tr key={row.name}>
                 <td>
                   <span className="ind-name">{row.name}</span>
-                  <span className="ind-period">{statisticalPeriod(row.observedOn, row.frequency)}</span>
+                  <span className="ind-period">{row.period}</span>
                 </td>
-                <td>{comparisonCell(row.current)}</td>
-                <td>{comparisonCell(row.previous)}</td>
-                <td>{comparisonCell(row.change)}</td>
-                <td></td>
+                <td>{row.current}</td>
+                <td>{row.previous}</td>
+                <td>{row.change}</td>
               </tr>
             ))}
           </tbody>
@@ -80,10 +75,6 @@ export function StyledSummary({ summary, document, macro, onHighlight }: Props) 
   );
 }
 
-function comparisonCell(value: string): string {
-  return value === "缺失" ? "" : value;
-}
-
 function ReasonBody({ expanded, children }: { expanded: boolean; children: ReactNode }) {
   if (expanded) return <div className="reason-body">{children}</div>;
   return (
@@ -94,7 +85,7 @@ function ReasonBody({ expanded, children }: { expanded: boolean; children: React
   );
 }
 
-function Vote({ summary, document, onHighlight }: Omit<Props, "macro">) {
+function Vote({ summary, document, onHighlight }: Props) {
   const { vote } = summary;
   if (vote.yes === null || vote.no === null) return <p className="vote-missing">未披露</p>;
   const tally = (

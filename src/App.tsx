@@ -416,7 +416,7 @@ export function App() {
         <button type="button" onClick={() => {
           if (!selectedMeeting) return;
           const styled = styledSummaryFor(selectedMeeting.id);
-          const text = styled ? styledSummaryMarkdown(selectedMeeting, styled, macro) : brief ? briefMarkdown(selectedMeeting, brief) : "";
+          const text = styled ? styledSummaryMarkdown(selectedMeeting, styled) : brief ? briefMarkdown(selectedMeeting, brief) : "";
           if (text) downloadText(`${selectedMeeting.id}.md`, text);
         }}>导出总结</button>
       </div>
