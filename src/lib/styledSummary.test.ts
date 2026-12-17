@@ -27,12 +27,13 @@ describe("styled summary for November 2024", () => {
   const summary = styledSummaryFor("2024-11-07");
   if (!meeting || !summary) throw new Error("missing November meeting summary");
 
-  it("is enabled only for the 6–7 November 2024 meeting", () => {
+  it("retains the November 2024 sample after adding curated meetings", () => {
     expect(summary.meetingId).toBe("2024-11-07");
     expect(meeting.start).toBe("2024-11-06");
     expect(meeting.end).toBe("2024-11-07");
-    expect(styledSummaryFor("2024-09-18")).toBeNull();
-    expect(styledSummaryFor("2026-01-28")).toBeNull();
+    expect(styledSummaryFor("2024-09-18")?.meetingId).toBe("2024-09-18");
+    expect(styledSummaryFor("2026-01-28")?.meetingId).toBe("2026-01-28");
+    expect(styledSummaryFor("2020-03-19")).toBeNull();
     expect(styledSummaryFor(null)).toBeNull();
   });
 
@@ -140,7 +141,7 @@ describe("styled summary coverage", () => {
     expect(presentedSummary(byId.get("2020-03-19")!, buildBrief(byId.get("2020-03-19")!, { id: "2020-03-19", texts: {} }, { updated: "" }))).toBeNull();
   });
 
-  it("renders September 2024 from the statement and leaves unverified macro cells blank", () => {
+  it("renders the reviewed September 2024 summary with verified pre-meeting figures", () => {
     const meeting = byId.get("2024-09-18");
     if (!meeting) throw new Error("missing meeting");
     const summary = presentedSummary(meeting, buildBrief(meeting, september as MeetingDocument, { updated: "2026-12-16" }));
@@ -151,15 +152,14 @@ describe("styled summary coverage", () => {
     expect(summary.vote).toMatchObject({ yes: 11, no: 1 });
     expect(summary.vote.dissents.some((item) => item.name.includes("Bowman"))).toBe(true);
     expect(summary.macro.rows.map((row) => row.name)).toEqual(["核心 PCE 同比", "失业率", "新增非农就业"]);
-    for (const row of summary.macro.rows) {
-      expect(row.current).toBe("");
-      expect(row.previous).toBe("");
-      expect(row.change).toBe("");
-      expect(row.releasedOn).toBe("");
-    }
+    expect(summary.macro.rows.map((row) => [row.current, row.releasedOn])).toEqual([
+      ["2.6%", "2024-08-30"],
+      ["4.2%", "2024-09-06"],
+      ["+14.2 万人", "2024-09-06"],
+    ]);
   });
 
-  it("publishes confirmed pre-meeting figures only for November 2024", () => {
+  it("keeps the original November figures in the fallback data file", () => {
     const rows = (premeetingMacro as { meetings: Record<string, { name: string; period: string; current: string; previous: string; change: string; releasedOn: string }[]> }).meetings;
     const filled = Object.entries(rows).filter(([, items]) => items.some((row) => row.current));
     expect(filled.map(([id]) => id)).toEqual(["2024-11-07"]);

@@ -2,6 +2,7 @@ import type { Meeting, MeetingDocument } from "../types";
 import type { MeetingBrief } from "./brief";
 import { assessText } from "./brief";
 import { formatLevel } from "./format";
+import { CURATED_SUMMARIES } from "./curatedSummaries";
 import premeetingMacro from "../../public/data/premeeting-macro.json";
 
 /**
@@ -17,7 +18,7 @@ import premeetingMacro from "../../public/data/premeeting-macro.json";
  * during discussion. A missing vote count is shown as 未披露.
  */
 
-export type SummaryDocument = "statement" | "minutes" | "historical_minutes" | "policy_actions" | "press_conference";
+export type SummaryDocument = "statement" | "minutes" | "historical_minutes" | "policy_actions" | "press_conference" | "transcript";
 
 export interface TextSource {
   doc: SummaryDocument;
@@ -51,7 +52,7 @@ export interface FormalDissent {
 
 export interface StyledMeetingSummary {
   meetingId: string;
-  decision: { text: string };
+  decision: { text: string; label?: string };
   reasons: {
     judgment: string;
     /** The explanation is visible without another click when this is true. */
@@ -74,6 +75,7 @@ export interface StyledMeetingSummary {
   vote: {
     yes: number | null;
     no: number | null;
+    note?: string;
     source: TextSource | null;
     dissents: FormalDissent[];
   };
@@ -92,80 +94,9 @@ export type ResolvedSource =
 
 const PARAGRAPH_DOCS = new Set<string>(["statement", "minutes", "historical_minutes", "policy_actions"]);
 
-const NOVEMBER_2024: StyledMeetingSummary = {
-  meetingId: "2024-11-07",
-  decision: { text: "降息 25 个基点至 4.50%–4.75%" },
-  reasons: {
-    judgment: "通胀向 2% 目标回落、就业市场降温，让委员会有空间继续降息以支持就业。",
-    expanded: true,
-    passages: [
-      {
-        text: "经济仍在稳步扩张，失业率也处于低位，但劳动力市场较年初降温，失业率有所上升。与此同时，通胀虽仍略高于目标，已经朝 2% 回落。委员会判断，实现充分就业与稳定物价两项目标面临的风险已大致平衡，因此选择进一步降低政策利率。后续是否继续调整，取决于新数据如何改变经济前景和风险判断。",
-        source: {
-          doc: "statement",
-          paragraphs: { start: 1, end: 3 },
-          label: "11 月 7 日声明",
-          locator: "第 1–3 段",
-          officialUrl: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20241107a.htm",
-          officialTextStart: "Recent indicators suggest that economic activity",
-        },
-      },
-    ],
-  },
-  macro: {
-    subtitle: "截至 11 月 7 日决策时，最近一次公布的数值",
-    rows: [
-      {
-        name: "核心 PCE 同比",
-        period: "2024 年 9 月",
-        current: "2.7%",
-        previous: "2.7%",
-        change: "0.0 个百分点",
-        releasedOn: "2024-10-31",
-        releaseUrl: "https://www.bea.gov/news/2024/personal-income-and-outlays-september-2024",
-      },
-      {
-        name: "失业率",
-        period: "2024 年 10 月",
-        current: "4.1%",
-        previous: "4.1%",
-        change: "0.0 个百分点",
-        releasedOn: "2024-11-01",
-        releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
-      },
-      {
-        name: "新增非农就业",
-        period: "2024 年 10 月",
-        current: "+1.2 万人",
-        previous: "+22.3 万人",
-        change: "-21.1 万人",
-        releasedOn: "2024-11-01",
-        releaseUrl: "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
-      },
-    ],
-  },
-  vote: {
-    yes: 12,
-    no: 0,
-    source: {
-      doc: "statement",
-      paragraphs: { start: 5, end: 5 },
-      label: "11 月 7 日声明",
-      locator: "表决名单",
-      officialUrl: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20241107a.htm",
-      officialTextStart: "Voting for the monetary policy action",
-    },
-    dissents: [],
-  },
-};
-
-const STYLED_SUMMARIES: Record<string, StyledMeetingSummary> = {
-  "2024-11-07": NOVEMBER_2024,
-};
-
 export function styledSummaryFor(meetingId: string | null | undefined): StyledMeetingSummary | null {
   if (!meetingId) return null;
-  return STYLED_SUMMARIES[meetingId] ?? null;
+  return CURATED_SUMMARIES.get(meetingId) ?? null;
 }
 
 export function inSiteParagraphs(document: MeetingDocument | null | undefined, doc: string): number {
@@ -176,7 +107,8 @@ export function inSiteParagraphs(document: MeetingDocument | null | undefined, d
 
 export function officialLocation(source: TextSource): string {
   if (!source.officialTextStart) return source.officialUrl;
-  return `${source.officialUrl}#:~:text=${encodeURIComponent(source.officialTextStart)}`;
+  const separator = source.officialUrl.includes("#") ? "" : "#";
+  return `${source.officialUrl}${separator}:~:text=${encodeURIComponent(source.officialTextStart)}`;
 }
 
 export function resolveSource(source: TextSource, paragraphCount: number): ResolvedSource {
@@ -235,7 +167,7 @@ export function presentedSummary(meeting: Meeting, brief: MeetingBrief | null): 
   if (!summary && isPolicyMeeting(meeting) && brief) summary = summaryFromBrief(meeting, brief);
   if (!summary) return null;
   const rows = (premeetingMacro as { meetings: Record<string, StyledMeetingSummary["macro"]["rows"]> }).meetings[meeting.id];
-  if (rows) summary.macro = { ...summary.macro, rows };
+  if (rows && !curated) summary.macro = { ...summary.macro, rows };
   return summary;
 }
 
@@ -332,7 +264,7 @@ export function sourceCaption(source: TextSource): string {
 }
 
 export function styledSummaryMarkdown(meeting: Meeting, summary: StyledMeetingSummary): string {
-  const lines = [`# ${meeting.end} ${meeting.title}`, "", "## 利率决议", "", summary.decision.text, "", "## 决策理由", "", summary.reasons.judgment, ""];
+  const lines = [`# ${meeting.end} ${meeting.title}`, "", `## ${summary.decision.label || "利率决议"}`, "", summary.decision.text, "", "## 决策理由", "", summary.reasons.judgment, ""];
   for (const passage of summary.reasons.passages) {
     lines.push(passage.text, "");
     if (passage.source) lines.push(sourceCaption(passage.source), passage.source.officialUrl, "");
@@ -343,7 +275,7 @@ export function styledSummaryMarkdown(meeting: Meeting, summary: StyledMeetingSu
     lines.push(`| ${period} | ${row.current} | ${row.previous} | ${row.change} | ${row.releasedOn} ${row.releaseUrl} |`);
   }
   lines.push("", "## 反对意见", "");
-  if (summary.vote.yes === null || summary.vote.no === null) lines.push("未披露", "");
+  if (summary.vote.yes === null || summary.vote.no === null) lines.push(summary.vote.note || "未披露", "");
   else lines.push(`${summary.vote.yes} 票赞成 · ${summary.vote.no} 票反对`, "");
   for (const dissent of summary.vote.dissents) {
     lines.push(`- ${dissent.name}：${dissent.alternative}${dissent.reason ? `。${dissent.reason}` : ""}`);
