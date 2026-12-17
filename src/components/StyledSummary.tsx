@@ -21,7 +21,7 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
     <article className="styled-summary" data-testid="styled-summary">
       <h2>会议总结</h2>
       <section className="decision-line" data-testid="summary-decision">
-        <span>利率决议</span>
+        <span>{summary.decision.label || "利率决议"}</span>
         <strong>{summary.decision.text || "未核实"}</strong>
       </section>
       <section data-testid="summary-reasons" data-expanded={summary.reasons.expanded ? "true" : "false"}>
@@ -95,7 +95,18 @@ function ReasonBody({ expanded, children }: { expanded: boolean; children: React
 
 function Vote({ summary, document, onHighlight }: Props) {
   const { vote } = summary;
-  if (vote.yes === null || vote.no === null) return <p className="vote-missing">未披露</p>;
+  if (vote.yes === null || vote.no === null) {
+    return (
+      <p className="vote-missing">
+        {vote.note || "未披露"}
+        {vote.source && (
+          <> <SourceControl source={vote.source} document={document} onHighlight={onHighlight} className="text-link">
+            查看原文
+          </SourceControl></>
+        )}
+      </p>
+    );
+  }
   const tally = (
     <>
       <span className="vote-count"><strong>{vote.yes}</strong> 票赞成</span>
@@ -103,7 +114,7 @@ function Vote({ summary, document, onHighlight }: Props) {
       <span className="vote-count"><strong>{vote.no}</strong> 票反对</span>
     </>
   );
-  const label = `${vote.yes} 票赞成，${vote.no} 票反对，查看声明末尾的表决名单`;
+  const label = `${vote.yes} 票赞成，${vote.no} 票反对，查看正式表决原文`;
   return (
     <>
       {vote.source ? (

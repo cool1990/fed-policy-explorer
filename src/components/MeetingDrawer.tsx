@@ -4,7 +4,7 @@ import { decisionSentence, decisionText, docLabel, formatLevel, kindLabel } from
 import type { MeetingBrief } from "../lib/brief";
 import { assessText } from "../lib/brief";
 import { StyledSummary } from "./StyledSummary";
-import { highlightForTab, paragraphHighlighted, presentedSummary, type SourceHighlight } from "../lib/styledSummary";
+import { highlightForTab, paragraphHighlighted, presentedSummary, styledSummaryFor, type SourceHighlight } from "../lib/styledSummary";
 
 export interface MacroRow {
   name: string;
@@ -77,9 +77,10 @@ export function MeetingDrawer(props: Props) {
   useEffect(() => {
     if (props.tab !== "statement" && props.tab !== "minutes") return;
     const active = highlightForTab(props.tab, props.highlight);
-    if (!active?.paragraph) return;
+    const paragraph = active?.paragraph;
+    if (!paragraph) return;
     const frame = window.requestAnimationFrame(() => {
-      const node = document.getElementById(`para-${active.paragraph}`);
+      const node = document.getElementById(paragraphId(active.doc, paragraph));
       const scroller = body.current?.closest(".drawer");
       if (!node || !(scroller instanceof HTMLElement)) {
         node?.scrollIntoView({ block: "start" });
@@ -96,6 +97,8 @@ export function MeetingDrawer(props: Props) {
   const meeting = props.meeting;
   const standalone = !meeting ? props.event : null;
   const styled = meeting ? presentedSummary(meeting, props.brief) : null;
+  const curatedSummary = props.tab === "summary" && Boolean(styledSummaryFor(meeting?.id));
+  const sourceDocument = props.document?.id === meeting?.id ? props.document : null;
   const statementHighlight = highlightForTab("statement", props.highlight);
   const minutesHighlight = highlightForTab("minutes", props.highlight);
   return (
@@ -130,13 +133,13 @@ export function MeetingDrawer(props: Props) {
                 <button key={item.id} type="button" role="tab" aria-selected={props.tab === item.id} onClick={() => props.onTab(item.id)}>{item.label}</button>
               ))}
             </div>
-            {props.docState === "loading" && <p>正在读取文档…</p>}
-            {props.docState === "error" && (
+            {!curatedSummary && props.docState === "loading" && <p>正在读取文档…</p>}
+            {!curatedSummary && props.docState === "error" && (
               <p>文档请求失败，不是“暂无资料”。<button type="button" onClick={props.onRetry}>重试</button></p>
             )}
-            {props.tab === "summary" && props.docState === "ready" && (
+            {props.tab === "summary" && (curatedSummary || props.docState === "ready") && (
               styled
-                ? <StyledSummary summary={styled} document={props.document} onHighlight={props.onHighlight} />
+                ? <StyledSummary summary={styled} document={sourceDocument} onHighlight={props.onHighlight} />
                 : <Summary brief={props.brief} onHighlight={props.onHighlight} />
             )}
             {props.tab === "statement" && (
@@ -251,7 +254,7 @@ function Minutes(props: { document: MeetingDocument | null; meeting: Meeting; hi
         {present.map(([type, paragraphs]) => (
           <section key={type}>
             <h3>{docLabel(type)}</h3>
-            <Paragraphs paragraphs={paragraphs || []} highlight={props.highlight} />
+            <Paragraphs doc={type} paragraphs={paragraphs || []} highlight={props.highlight?.doc === type ? props.highlight : null} />
           </section>
         ))}
       </div>
@@ -280,14 +283,18 @@ function Others({ meeting }: { meeting: Meeting }) {
   );
 }
 
-function Paragraphs({ paragraphs, highlight }: { paragraphs: string[]; highlight: SourceHighlight | null }) {
+function paragraphId(doc: string, number: number): string {
+  return doc === "statement" || doc === "minutes" ? `para-${number}` : `para-${doc}-${number}`;
+}
+
+function Paragraphs({ doc = "statement", paragraphs, highlight }: { doc?: string; paragraphs: string[]; highlight: SourceHighlight | null }) {
   return (
     <div className="prose">
       {paragraphs.map((paragraph, index) => {
         const number = index + 1;
         const marked = paragraphHighlighted(highlight, number);
         return (
-          <p key={number} id={`para-${number}`} className={marked ? "is-highlight" : ""}>
+          <p key={number} id={paragraphId(doc, number)} className={marked ? "is-highlight" : ""}>
             <span>{number}</span>{paragraph}
           </p>
         );
