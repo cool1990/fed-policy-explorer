@@ -45,7 +45,12 @@ h1, h2, h3 { font-weight: 600; margin: 0; }
 .stats span, .stats small { display: block; color: #5c6778; font-size: 12px; }
 .stats strong { font-family: ui-monospace, "SFMono-Regular", monospace; font-variant-numeric: tabular-nums; font-size: 16px; }
 .toolbar, .metric-bar { margin: 6px 0; }
-.chip { display: inline-flex; gap: 4px; align-items: center; background: #fff; border: 1px solid #e6e9ee; padding: 2px 6px; }
+.chart-controls { display: grid; gap: 6px; margin: 8px 0; padding: 8px; max-width: 100%; background: #fff; border: 1px solid #e6e9ee; }
+.control-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
+.control-label { flex: 0 0 2.5em; color: #5c6778; font-size: 12px; }
+.chip-remove { min-width: 28px; padding: 2px 6px; }
+.chart-controls button, .chart-controls summary { white-space: nowrap; }
+.chip { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 100%; background: #fff; border: 1px solid #e6e9ee; padding: 2px 6px; }
 .chart-wrap { background: #fff; border: 1px solid #e6e9ee; padding: 4px 4px 8px; }
 .chart-host { width: 100%; touch-action: none; }
 .chart-tools, .preset-menu { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 8px; }
@@ -162,7 +167,7 @@ tr.is-selected { background: #f8efe8; }
   .drawer-bar button { min-height: 40px; }
   .mobile-only { display: inline-flex; }
   .secondary-tools { display: none; }
-  .app.tools-open .secondary-tools { display: flex; }
+  .app.tools-open .secondary-tools { display: grid; }
   .metric-bar, .toolbar, .chart-title { align-items: stretch; }
   .chart-host { min-height: 280px; }
 }
