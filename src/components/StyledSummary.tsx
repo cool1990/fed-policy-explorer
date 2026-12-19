@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { MeetingDocument } from "../types";
+import { useState, type ReactNode } from "react";
+import type { Meeting, MeetingDocument } from "../types";
 import {
   inSiteParagraphs,
   releaseDayLabel,
@@ -8,21 +8,57 @@ import {
   type StyledMeetingSummary,
   type TextSource,
 } from "../lib/styledSummary";
+import { statementChangeNotes, statementParagraphs } from "../lib/statementDiff";
+import { StatementDiff } from "./StatementDiff";
 
 interface Props {
   summary: StyledMeetingSummary;
   document: MeetingDocument | null;
+  meeting: Meeting;
+  previousMeeting: Meeting | null;
+  previousDocument: MeetingDocument | null;
   onHighlight: (doc: string, paragraph: number | null, quote: string, paragraphEnd?: number | null) => void;
 }
 
-export function StyledSummary({ summary, document, onHighlight }: Props) {
+export function StyledSummary({ summary, document, meeting, previousMeeting, previousDocument, onHighlight }: Props) {
   const sources = uniqueSources(summary.reasons.passages.map((passage) => passage.source));
+  const [showChanges, setShowChanges] = useState(true);
+  const currentParagraphs = statementParagraphs(document);
+  const previousParagraphs = statementParagraphs(previousDocument);
+  const notes = statementChangeNotes(previousMeeting, meeting, previousParagraphs, currentParagraphs);
   return (
     <article className="styled-summary" data-testid="styled-summary">
       <h2>会议总结</h2>
       <section className="decision-line" data-testid="summary-decision">
         <span>{summary.decision.label || "利率决议"}</span>
         <strong>{summary.decision.text || "未核实"}</strong>
+      </section>
+      <section className="split" data-testid="summary-vote-block">
+        <h3>投票</h3>
+        <Vote summary={summary} document={document} onHighlight={onHighlight} showDissents={false} />
+      </section>
+      <section className="split" data-testid="summary-dissent">
+        <h3>异议</h3>
+        <Dissent summary={summary} document={document} onHighlight={onHighlight} />
+      </section>
+      <section className="split" data-testid="summary-statement-change">
+        <h3>声明变动</h3>
+        {previousMeeting && previousParagraphs.length && currentParagraphs.length ? (
+          <>
+            <p className="macro-note">对比 {previousMeeting.end} 与 {meeting.end} 的声明。</p>
+            {notes.length ? <ul className="change-notes">{notes.map((note) => <li key={note}>{note}</li>)}</ul> : null}
+            <button type="button" onClick={() => setShowChanges((value) => !value)}>{showChanges ? "隐藏变化" : "显示变化"}</button>
+            <StatementDiff
+              previousLabel={previousMeeting.end}
+              currentLabel={meeting.end}
+              previousParagraphs={previousParagraphs}
+              currentParagraphs={currentParagraphs}
+              showChanges={showChanges}
+            />
+          </>
+        ) : (
+          <p className="macro-note">{previousMeeting ? "上次或本次声明尚未导入，暂不能对比。" : "没有可对比的上次会议声明。"}</p>
+        )}
       </section>
       <section data-testid="summary-reasons" data-expanded={summary.reasons.expanded ? "true" : "false"}>
         <h3>决策理由</h3>
@@ -75,10 +111,6 @@ export function StyledSummary({ summary, document, onHighlight }: Props) {
           </tbody>
         </table>
       </section>
-      <section className="split" data-testid="summary-dissent">
-        <h3>反对意见</h3>
-        <Vote summary={summary} document={document} onHighlight={onHighlight} />
-      </section>
     </article>
   );
 }
@@ -93,7 +125,7 @@ function ReasonBody({ expanded, children }: { expanded: boolean; children: React
   );
 }
 
-function Vote({ summary, document, onHighlight }: Props) {
+function Vote({ summary, document, onHighlight, showDissents = true }: Omit<Props, "meeting" | "previousMeeting" | "previousDocument"> & { showDissents?: boolean }) {
   const { vote } = summary;
   if (vote.yes === null || vote.no === null) {
     return (
@@ -124,23 +156,36 @@ function Vote({ summary, document, onHighlight }: Props) {
       ) : (
         <p className="vote-tally" data-testid="summary-vote">{tally}</p>
       )}
-      {vote.dissents.length > 0 && (
-        <ul className="dissent-list">
-          {vote.dissents.map((item) => (
-            <li key={item.name}>
-              <strong>{item.name}</strong>
-              <span>{item.alternative}</span>
-              {item.reason ? <p>{item.reason}</p> : null}
-              {item.source && (
-                <SourceControl source={item.source} document={document} onHighlight={onHighlight} className="text-link">
-                  查看原文
-                </SourceControl>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      {showDissents && vote.dissents.length > 0 ? <DissentList summary={summary} document={document} onHighlight={onHighlight} /> : null}
     </>
+  );
+}
+
+function Dissent({ summary, document, onHighlight }: Omit<Props, "meeting" | "previousMeeting" | "previousDocument">) {
+  const { vote } = summary;
+  if (vote.yes === null || vote.no === null) {
+    return <p className="macro-note">{vote.note || "正式表决未披露，异议随表决一并说明。"}</p>;
+  }
+  if (!vote.dissents.length) return <p className="dissent-none">无。全票通过。</p>;
+  return <DissentList summary={summary} document={document} onHighlight={onHighlight} />;
+}
+
+function DissentList({ summary, document, onHighlight }: Omit<Props, "meeting" | "previousMeeting" | "previousDocument">) {
+  return (
+    <ul className="dissent-list">
+      {summary.vote.dissents.map((item) => (
+        <li key={item.name}>
+          <strong>{item.name}</strong>
+          <span>{item.alternative}</span>
+          {item.reason ? <p>{item.reason}</p> : null}
+          {item.source && (
+            <SourceControl source={item.source} document={document} onHighlight={onHighlight} className="text-link">
+              查看原文
+            </SourceControl>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -243,7 +243,7 @@ export function RateChart(props: Props) {
       <div className="collapse-row">
         {subs.map((item) => (
           <button key={item.id} type="button" onClick={() => props.onToggleCollapse(item.id)}>
-            {props.collapsed.includes(item.id) ? "展开" : "折叠"}
+            {props.collapsed.includes(item.id) ? "展开副图" : "收起副图"}
             {item.name}
           </button>
         ))}
@@ -484,7 +484,7 @@ function buildOption(props: Props, width: number, hostHeight: number): echarts.E
   };
   return {
     animation: false,
-    legend: { type: "scroll", top: 0, left: padLeft, right: narrow ? 8 : 80, textStyle: { fontSize: 11 } },
+    legend: { type: "scroll", top: 0, left: padLeft, right: narrow ? 8 : 80, textStyle: { fontSize: 11 }, selectedMode: false },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     tooltip: { trigger: "axis", confine: true, formatter: (params) => tooltip(params, props) },
     grid: grids,

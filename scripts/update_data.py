@@ -981,6 +981,34 @@ def validate(payload: dict) -> list[str]:
     return problems
 
 
+def upcoming_calendar() -> dict:
+    """Keep meetings that have not ended, so the homepage can show the next decision date."""
+    calendar_path = FED / "fomccalendars.htm"
+    existing = PUBLIC / "fomc-calendar.json"
+    fallback = json.loads(existing.read_text(encoding="utf-8")) if existing.exists() else {
+        "source_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+        "source_updated": "",
+        "note": "下次议息取自理事会公布的 FOMC 日历。",
+        "meetings": [],
+    }
+    if not calendar_path.exists():
+        return fallback
+    parsed = parse_calendar(calendar_path.read_text(encoding="utf-8", errors="replace"), fallback["source_url"])
+    meetings = [
+        {"start": item["start"], "end": item["end"], "sep": "*" in item.get("title", "")}
+        for item in parsed
+        if item["end"] >= TODAY
+    ]
+    if not meetings:
+        return fallback
+    return {
+        "source_url": fallback["source_url"],
+        "source_updated": TODAY,
+        "note": "下次议息取自理事会公布的 FOMC 日历。会议日期在前一次会议确认前仍属暂定。静默期按会前第二个周六起算。",
+        "meetings": meetings,
+    }
+
+
 def publish(payload: dict) -> None:
     staging = ROOT / "public" / "data-staging"
     if staging.exists():
@@ -996,6 +1024,7 @@ def publish(payload: dict) -> None:
     dump(staging / "events.json", payload["events"])
     dump(staging / "meetings.json", payload["meetings"])
     dump(staging / "chairs.json", payload["chairs"])
+    dump(staging / "fomc-calendar.json", upcoming_calendar())
     dump(staging / "coverage.json", meta["coverage"])
     config = json.loads((ROOT / "data" / "config" / "indicators.json").read_text(encoding="utf-8"))
     dump(staging / "indicators.json", [{key: item[key] for key in item if key != "points"} for item in config])
@@ -1015,7 +1044,7 @@ def publish(payload: dict) -> None:
         "generated_at": meta["generated_at"],
         "as_of": meta["as_of"],
         "stale": False,
-        "files": ["meta.json", "dff.json", "target.json", "events.json", "meetings.json", "recessions.json", "chairs.json"],
+        "files": ["meta.json", "dff.json", "target.json", "events.json", "meetings.json", "recessions.json", "chairs.json", "fomc-calendar.json"],
     })
     if PUBLIC.exists():
         previous = ROOT / "public" / "data-previous"

@@ -112,17 +112,20 @@ describe("styled summary for November 2024", () => {
     expect(resolveSource({ ...source, doc: "press_conference", paragraphs: undefined }, count).kind).toBe("external");
   });
 
-  it("writes the four blocks into the exported summary", () => {
+  it("writes the summary blocks into the exported summary", () => {
     const markdown = styledSummaryMarkdown(meeting, summary);
     const decision = markdown.indexOf("## 利率决议");
+    const vote = markdown.indexOf("## 投票");
+    const dissent = markdown.indexOf("## 异议");
     const reasons = markdown.indexOf("## 决策理由");
     const macro = markdown.indexOf("## 会前宏观数据");
-    const dissent = markdown.indexOf("## 反对意见");
     expect(decision).toBeGreaterThanOrEqual(0);
-    expect(decision).toBeLessThan(reasons);
+    expect(decision).toBeLessThan(vote);
+    expect(vote).toBeLessThan(dissent);
+    expect(dissent).toBeLessThan(reasons);
     expect(reasons).toBeLessThan(macro);
-    expect(macro).toBeLessThan(dissent);
     expect(markdown).toContain("12 票赞成 · 0 票反对");
+    expect(markdown).toContain("无。全票通过。");
     expect(markdown).not.toContain("未披露");
   });
 });

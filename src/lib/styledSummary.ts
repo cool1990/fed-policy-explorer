@@ -264,7 +264,17 @@ export function sourceCaption(source: TextSource): string {
 }
 
 export function styledSummaryMarkdown(meeting: Meeting, summary: StyledMeetingSummary): string {
-  const lines = [`# ${meeting.end} ${meeting.title}`, "", `## ${summary.decision.label || "利率决议"}`, "", summary.decision.text, "", "## 决策理由", "", summary.reasons.judgment, ""];
+  const lines = [`# ${meeting.end} ${meeting.title}`, "", `## ${summary.decision.label || "利率决议"}`, "", summary.decision.text, "", "## 投票", ""];
+  if (summary.vote.yes === null || summary.vote.no === null) lines.push(summary.vote.note || "未披露", "");
+  else lines.push(`${summary.vote.yes} 票赞成 · ${summary.vote.no} 票反对`, "");
+  if (summary.vote.source) lines.push(sourceCaption(summary.vote.source), summary.vote.source.officialUrl, "");
+  lines.push("## 异议", "");
+  if (summary.vote.yes === null || summary.vote.no === null) lines.push(summary.vote.note || "未披露", "");
+  else if (!summary.vote.dissents.length) lines.push("无。全票通过。", "");
+  for (const dissent of summary.vote.dissents) {
+    lines.push(`- ${dissent.name}：${dissent.alternative}${dissent.reason ? `。${dissent.reason}` : ""}`);
+  }
+  lines.push("", "## 决策理由", "", summary.reasons.judgment, "");
   for (const passage of summary.reasons.passages) {
     lines.push(passage.text, "");
     if (passage.source) lines.push(sourceCaption(passage.source), passage.source.officialUrl, "");
@@ -274,13 +284,6 @@ export function styledSummaryMarkdown(meeting: Meeting, summary: StyledMeetingSu
     const period = row.period ? `${row.name} ${row.period}` : row.name;
     lines.push(`| ${period} | ${row.current} | ${row.previous} | ${row.change} | ${row.releasedOn} ${row.releaseUrl} |`);
   }
-  lines.push("", "## 反对意见", "");
-  if (summary.vote.yes === null || summary.vote.no === null) lines.push(summary.vote.note || "未披露", "");
-  else lines.push(`${summary.vote.yes} 票赞成 · ${summary.vote.no} 票反对`, "");
-  for (const dissent of summary.vote.dissents) {
-    lines.push(`- ${dissent.name}：${dissent.alternative}${dissent.reason ? `。${dissent.reason}` : ""}`);
-  }
-  if (summary.vote.source) lines.push("", sourceCaption(summary.vote.source), summary.vote.source.officialUrl);
   lines.push("");
   return lines.join("\n");
 }
