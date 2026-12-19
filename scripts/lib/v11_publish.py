@@ -112,6 +112,11 @@ def _accept_csv(series_id: str):
                     old_rows = _basic_rows(old_text, series_id)
             except ValueError:
                 old_rows = []
+            # SP500 is a rolling ten-year window on FRED.
+            if series_id == "SP500" and old_rows and rows[0][0] > old_rows[0][0]:
+                if len(rows) < len(old_rows) * 0.9 or rows[0][0] > old_rows[-1][0]:
+                    return "标普 500 历史数据异常截断"
+                old_rows = [row for row in old_rows if row[0] >= rows[0][0]]
             problem = dates_regressed([item[0] for item in old_rows], [item[0] for item in rows])
             if problem and old_rows:
                 return problem
@@ -150,13 +155,33 @@ def _basic_rows(text: str, series_id: str) -> list[tuple[str, float | None]]:
     return rows
 
 
+def _fetch_series(series_id: str) -> bytes:
+    try:
+        payload = _download(FRED_URL.format(series_id=series_id))
+        if not looks_like_html(payload):
+            return payload
+    except RuntimeError:
+        if series_id not in ("SP500", "NFCI"):
+            raise
+    if series_id not in ("SP500", "NFCI"):
+        raise RuntimeError("FRED 返回错误页")
+    # FRED splits its data table between HTML rows and an extra-rows block.
+    import re
+    html = _download(f"https://fred.stlouisfed.org/data/{series_id}").decode()
+    rows = re.findall(r'<th scope="row" class="pe-5">([\d-]+)</th>\s*<td class="pe-5">([^<]*)</td>', html)
+    rows += re.findall(r'#([\d-]{10})\|([^\n]*)', html)
+    if len(rows) < 2000:
+        raise RuntimeError("FRED 历史表不完整")
+    return (f"observation_date,{series_id}\n" + "".join(f"{day},{v.strip()}\n" for day, v in rows)).encode()
+
+
 def refresh_fred_csv(series_id: str, offline: bool, ledger: FetchLedger) -> None:
     dest = FRED / f"{series_id}.csv"
     refresh_bytes(
         series_id=series_id,
         dest=dest,
         offline=offline,
-        fetcher=lambda: _download(FRED_URL.format(series_id=series_id)),
+        fetcher=lambda: _fetch_series(series_id),
         accept=_accept_csv(series_id),
         ledger=ledger,
     )
@@ -604,7 +629,7 @@ def publish_preserved(offline: bool) -> int:
         return 1
     ledger = load_ledger()
     notes: list[str] = []
-    for series_id in ("FEDFUNDS", "ICSA"):
+    for series_id in ("FEDFUNDS", "ICSA", "NFCI", "SP500"):
         refresh_fred_csv(series_id, offline, ledger)
         entry = ledger.entry(series_id)
         if entry.note:
@@ -631,34 +656,34 @@ def publish_preserved(offline: bool) -> int:
             print(" -", problem)
         return 1
     series = {series_id: read_series_csv(series_id) for series_id in (
-        "PCEPILFE", "PCEPI", "CPIAUCSL", "CPILFESL", "UNRATE", "PAYEMS", "DGS2", "DGS10", "ICSA",
+        "PCEPILFE", "PCEPI", "CPIAUCSL", "CPILFESL", "UNRATE", "PAYEMS", "DGS2", "DGS10", "ICSA", "NFCI", "SP500",
     )}
-    indicator_points = build_indicator_points({"ICSA": series.get("ICSA") or []})
+    indicator_points = build_indicator_points({key: series[key] for key in ("ICSA", "NFCI", "SP500")})
     config = load_json(ROOT / "data" / "config" / "indicators.json")
     for item in config:
-        if item["id"] != "icsa":
+        if item["id"] not in ("icsa", "nfci", "sp500"):
             item["available"] = True
             continue
-        points = indicator_points.get("icsa") or []
+        points = indicator_points.get(item["id"]) or []
         observed = [point for point in points if point[1] is not None]
         item["available"] = bool(observed)
         if observed:
             item.pop("unavailable_reason", None)
             dump(
-                PUBLIC / "indicators" / "icsa.json",
+                PUBLIC / "indicators" / (item["id"] + ".json"),
                 {
-                    "id": "icsa",
+                    "id": item["id"],
                     "unit": item["unit"],
                     "frequency": item["frequency"],
                     "precision": item["precision"],
                     "chart": item["chart"],
-                    "zeroLine": False,
+                    "zeroLine": item.get("zeroLine", False),
                     "points": points,
                 },
             )
         else:
             item["available"] = False
-            item["unavailable_reason"] = ledger.entry("ICSA").note or "初请失业金没有可用快照，选择器已禁用。"
+            item["unavailable_reason"] = ledger.entry(item["series"]).note or "没有可用快照。"
     for series_id in ("PCEPILFE", "PCEPI", "CPIAUCSL", "CPILFESL", "PAYEMS"):
         raw_rows = series.get(series_id) or []
         if raw_rows:
@@ -671,6 +696,19 @@ def publish_preserved(offline: bool) -> int:
     dump(PUBLIC / "events.json", events)
     dump(PUBLIC / "indicators.json", [{key: value for key, value in item.items() if key != "points"} for item in config])
     meta = patch_meta(load_json(PUBLIC / "meta.json"), fed_doc, ledger, meetings, notes)
+    for item in config:
+        if item["id"] not in ("nfci", "sp500") or not item["available"]:
+            continue
+        key = item["series"]
+        entry = ledger.entry(key)
+        valid = [p for p in indicator_points[item["id"]] if p[1] is not None]
+        meta["latest"][item["id"]] = dict(zip(("date", "value"), valid[-1]))
+        meta["series"][key] = {
+            "id": key, "name": item["name"], "source_url": f"https://fred.stlouisfed.org/series/{key}",
+            "observations": len(valid), "observation_start": valid[0][0], "observation_end": valid[-1][0],
+            "status": entry.status, "last_success_at": entry.last_success_at, "status_note": entry.note,
+            "revision_note": item["description"],
+        }
     dump(PUBLIC / "meta.json", meta)
     dump(PUBLIC / "coverage.json", meta["coverage"])
     manifest = load_json(PUBLIC / "manifest.json") if (PUBLIC / "manifest.json").exists() else {}

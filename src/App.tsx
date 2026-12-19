@@ -35,7 +35,12 @@ import type {
 } from "./types";
 
 const DEFAULT_LAYERS = ["effr", "target", "band", "recession"];
-const DEFAULT_METRICS = ["pce_core_yoy", "unrate", "payems_diff"];
+const MENU_METRICS = [
+  ["pce_core_yoy", "核心 PCE 同比"], ["cpi_core_yoy", "核心 CPI 同比"],
+  ["payems_level", "非农就业人数"], ["dgs10", "10 年期美债"],
+  ["dgs2", "2 年期美债"], ["nfci", "NFCI"], ["sp500", "标普 500"],
+] as const;
+const DEFAULT_METRICS = ["pce_core_yoy", "cpi_core_yoy", "payems_level"];
 const LAYER_IDS = ["effr", "target", "band", "mid", "recession"];
 const MACRO_IDS = ["pce_core_yoy", "unrate", "payems_diff", "payems_ma3", "t10y2y"];
 
@@ -701,16 +706,21 @@ function DataStatus({ meta }: { meta: Bundle["meta"] }) {
 
 function AddMetric({ view, bundle, commit, setNotice, templates }: { view: ViewState; bundle: Bundle; commit: (view: ViewState) => void; setNotice: (value: string | null) => void; templates: ResearchTemplate[] }) {
   const [id, setId] = useState("");
+  const selected = new Set(view.metrics.map(token => parseMetricToken(token).id));
   const [axis, setAxis] = useState<MetricAxis>("sub");
   return (
     <span className="chip">
       <select aria-label="添加指标" value={id} onChange={(event) => setId(event.target.value)}>
         <option value="">添加指标</option>
-        {bundle.catalog.filter((item) => !view.metrics.some((token) => parseMetricToken(token).id === item.id)).map((item) => (
-          <option key={item.id} value={item.id} disabled={item.available === false}>
-            {item.name}{item.available === false ? `（已禁用：${item.unavailable_reason || "暂无数据"}）` : ""}
-          </option>
-        ))}
+        {MENU_METRICS.map(([key, label]) => {
+          const item = bundle.catalog.find(entry => entry.id === key);
+          const unavailable = !item || item.available === false;
+          return (
+            <option key={key} value={key} disabled={unavailable || selected.has(key)}>
+              {label}{unavailable ? "（暂无数据）" : selected.has(key) ? "（已添加）" : ""}
+            </option>
+          );
+        })}
       </select>
       <select aria-label="添加位置" value={axis} onChange={(event) => setAxis(event.target.value as MetricAxis)}>
         <option value="sub">独立副图</option>
@@ -718,7 +728,7 @@ function AddMetric({ view, bundle, commit, setNotice, templates }: { view: ViewS
         <option value="right">主图右轴</option>
       </select>
       <button type="button" onClick={() => {
-        if (!id) return;
+        if (!id || selected.has(id)) return;
         const config = bundle.catalog.find((item) => item.id === id);
         if (!config || config.available === false) return;
         if (!fitsAxis(view, axis, config.unit, bundle)) {
