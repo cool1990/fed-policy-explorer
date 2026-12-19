@@ -25,7 +25,7 @@ export interface ChartFrame {
   sliderBottom: number;
 }
 
-const LEGEND_BAND = 28;
+const LEGEND_BAND = 8;
 const SLIDER_HEIGHT = 22;
 const SLIDER_BOTTOM = 4;
 const SLIDER_GAP = 8;

@@ -62,6 +62,49 @@ export function buildCycles(events: PolicyEvent[]): PolicyCycle[] {
   return cycles;
 }
 
+export interface PolicyStage {
+  id: string;
+  kind: "hike" | "cut" | "hold";
+  start: string;
+  end: string;
+  open: boolean;
+  count: number | null;
+  totalBp: number | null;
+  days: number;
+}
+
+export function buildPolicyStages(events: PolicyEvent[], asOf: string): PolicyStage[] {
+  const cycles = buildCycles(events);
+  const stages: PolicyStage[] = [];
+  cycles.forEach((cycle, index) => {
+    const open = cycle.open;
+    const end = open ? asOf : cycle.end;
+    stages.push({
+      id: cycle.id,
+      kind: cycle.direction,
+      start: cycle.start,
+      end,
+      open,
+      count: cycle.count,
+      totalBp: cycle.totalBp === null ? null : cycle.direction === "cut" ? -Math.abs(cycle.totalBp) : Math.abs(cycle.totalBp),
+      days: Math.max(0, daysBetween(cycle.start, end)),
+    });
+    const next = cycles[index + 1];
+    if (!next) return;
+    stages.push({
+      id: `hold-${cycle.end}-${next.start}`,
+      kind: "hold",
+      start: cycle.end,
+      end: next.start,
+      open: false,
+      count: null,
+      totalBp: 0,
+      days: Math.max(0, daysBetween(cycle.end, next.start)),
+    });
+  });
+  return stages;
+}
+
 export function cycleWindow(cycle: PolicyCycle, min: string, max: string): { from: string; to: string } {
   let from = addMonthsIso(cycle.start, -12);
   let to = cycle.nextReverse ? addMonthsIso(cycle.nextReverse, 12) : max;

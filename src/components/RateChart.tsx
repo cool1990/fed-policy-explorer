@@ -240,14 +240,6 @@ export function RateChart(props: Props) {
         {props.monthlyEnd && props.fullTo.slice(0, 7) > (props.monthlyEnd || "") && " 末段没有月均的日期留白。"}
         <span> 月度数据可能包含事后修订，不能代表会议当日已知信息。末次为事后确认。最近一次尚未确认为转向。</span>
       </div>
-      <div className="collapse-row">
-        {subs.map((item) => (
-          <button key={item.id} type="button" onClick={() => props.onToggleCollapse(item.id)}>
-            {props.collapsed.includes(item.id) ? "展开副图" : "收起副图"}
-            {item.name}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }
@@ -325,7 +317,7 @@ function buildOption(props: Props, width: number, hostHeight: number): echarts.E
   const natural = chartFrame({ width, showChairs: props.showChairs, subCollapsed }).hostHeight;
   const extraMain = hostHeight > natural + 4 ? hostHeight - natural : 0;
   const frame = chartFrame({ width, showChairs: props.showChairs, subCollapsed, extraMain });
-  const { padLeft, padRight, narrow } = frame;
+  const { padLeft, padRight } = frame;
   const grids: echarts.GridComponentOption[] = [];
   const xAxes: echarts.XAXisComponentOption[] = [];
   const yAxes: echarts.YAXisComponentOption[] = [];
@@ -484,7 +476,7 @@ function buildOption(props: Props, width: number, hostHeight: number): echarts.E
   };
   return {
     animation: false,
-    legend: { type: "scroll", top: 0, left: padLeft, right: narrow ? 8 : 80, textStyle: { fontSize: 11 }, selectedMode: false },
+    legend: { show: false },
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     tooltip: { trigger: "axis", confine: true, formatter: (params) => tooltip(params, props) },
     grid: grids,
