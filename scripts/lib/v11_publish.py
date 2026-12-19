@@ -112,11 +112,6 @@ def _accept_csv(series_id: str):
                     old_rows = _basic_rows(old_text, series_id)
             except ValueError:
                 old_rows = []
-            # SP500 is a rolling ten-year window on FRED.
-            if series_id == "SP500" and old_rows and rows[0][0] > old_rows[0][0]:
-                if len(rows) < len(old_rows) * 0.9 or rows[0][0] > old_rows[-1][0]:
-                    return "标普 500 历史数据异常截断"
-                old_rows = [row for row in old_rows if row[0] >= rows[0][0]]
             problem = dates_regressed([item[0] for item in old_rows], [item[0] for item in rows])
             if problem and old_rows:
                 return problem
@@ -175,13 +170,34 @@ def _fetch_series(series_id: str) -> bytes:
     return (f"observation_date,{series_id}\n" + "".join(f"{day},{v.strip()}\n" for day, v in rows)).encode()
 
 
+def extend_sp500(history: bytes, recent: bytes) -> bytes:
+    """Keep the imported closes when FRED rolls its ten-year window."""
+    old = dict(_basic_rows(history.decode("utf-8-sig"), "SP500"))
+    fresh = dict(_basic_rows(recent.decode("utf-8-sig"), "SP500"))
+    if not old or not fresh or min(fresh) > max(old):
+        raise ValueError("标普 500 更新缺少重叠区间")
+    for day, value in fresh.items():
+        if value is not None and value > 0 and day > "2026-12-18":
+            old[day] = value
+    return ("observation_date,SP500\n" + "".join(
+        f"{day},{value:.2f}\n" for day, value in sorted(old.items()) if value is not None
+    )).encode()
+
+
 def refresh_fred_csv(series_id: str, offline: bool, ledger: FetchLedger) -> None:
     dest = FRED / f"{series_id}.csv"
+
+    def fetch():
+        payload = _fetch_series(series_id)
+        if series_id == "SP500":
+            return extend_sp500(dest.read_bytes(), payload)
+        return payload
+
     refresh_bytes(
         series_id=series_id,
         dest=dest,
         offline=offline,
-        fetcher=lambda: _fetch_series(series_id),
+        fetcher=fetch,
         accept=_accept_csv(series_id),
         ledger=ledger,
     )
