@@ -5,14 +5,21 @@ export interface PointIndex {
   months: Map<string, { date: string; value: number | null }>;
 }
 
+// Series are immutable. Replacing the array automatically invalidates its index.
+const indexes = new WeakMap<[string, number | null][], PointIndex>();
+
 export function indexPoints(points: [string, number | null][]): PointIndex {
+  const cached = indexes.get(points);
+  if (cached) return cached;
   const exact = new Map<string, number | null>();
   const months = new Map<string, { date: string; value: number | null }>();
   for (const [date, value] of points) {
     exact.set(date, value);
     months.set(date.slice(0, 7), { date, value });
   }
-  return { exact, months };
+  const index = { exact, months };
+  indexes.set(points, index);
+  return index;
 }
 
 export function monthReading(index: PointIndex, iso: string): { date: string; value: number | null } | null {
@@ -20,21 +27,30 @@ export function monthReading(index: PointIndex, iso: string): { date: string; va
 }
 
 export function onOrBefore(points: [string, number | null][], iso: string): { date: string; value: number } | null {
-  let found: { date: string; value: number } | null = null;
-  for (const [date, value] of points) {
-    if (date > iso) break;
-    if (value !== null) found = { date, value };
+  for (let i = floorIndex(points, iso); i >= 0; i--) {
+    const [date, value] = points[i];
+    if (value !== null) return { date, value };
   }
-  return found;
+  return null;
 }
 
-export function levelOn(date: string, target: TargetPayload): { kind: "point" | "range"; lower: number; upper: number } | null {
-  const lower = [...target.lower].reverse().find((point) => point[0] <= date);
-  const upper = [...target.upper].reverse().find((point) => point[0] <= date);
-  if (lower && upper) return { kind: "range", lower: lower[1], upper: upper[1] };
-  const point = [...target.official_point, ...target.reconstructed].reverse().find((item) => item[0] <= date);
-  if (!point) return null;
-  return { kind: "point", lower: point[1], upper: point[1] };
+function floorIndex(points: [string, number | null][], date: string) {
+  let lo = 0, hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (points[mid][0] <= date) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+export function levelOn(date: string, target: TargetPayload) {
+  const lower = target.lower[floorIndex(target.lower, date)];
+  const upper = target.upper[floorIndex(target.upper, date)];
+  if (lower && upper) return { kind: "range" as const, lower: lower[1], upper: upper[1] };
+  const point = target.official_point[floorIndex(target.official_point, date)]
+    ?? target.reconstructed[floorIndex(target.reconstructed, date)];
+  return point ? { kind: "point" as const, lower: point[1], upper: point[1] } : null;
 }
 
 export function visibleMonthStarts(points: [string, number | null][], from: string, to: string): number {
@@ -50,8 +66,17 @@ export function policyDate(date: string, monthly: boolean, cutoff: string) {
 
 export function observation(points: [string, number | null][], frequency: string, date: string) {
   if (frequency === "weekly") return onOrBefore(points, date);
-  const point = frequency === "monthly"
-    ? points.find(([day]) => day.slice(0, 7) === date.slice(0, 7))
-    : points.find(([day]) => day === date);
-  return point && { date: point[0], value: point[1] };
+  const index = indexPoints(points);
+  if (frequency === "monthly") return index.months.get(date.slice(0, 7));
+  const value = index.exact.get(date);
+  return value === undefined ? undefined : { date, value };
+}
+
+export function freshness(points: [string, number | null][], frequency: string, today: string) {
+  const last = onOrBefore(points, today);
+  if (!last) return "暂无有效观测";
+  const age = (Date.parse(today) - Date.parse(last.date)) / 86400000;
+  const limit = frequency === "monthly" ? 95 : frequency === "weekly" ? 21 : 7;
+  const period = frequency === "monthly" ? last.date.slice(0, 7) : last.date;
+  return "最新 " + period + (age > limit ? " · 可能滞后" : "");
 }
