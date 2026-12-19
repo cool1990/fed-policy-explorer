@@ -37,10 +37,10 @@ import type {
 const DEFAULT_LAYERS = ["effr", "target", "band", "recession"];
 const MENU_METRICS = [
   ["pce_core_yoy", "核心 PCE 同比"], ["cpi_core_yoy", "核心 CPI 同比"],
-  ["payems_level", "非农就业人数"], ["dgs10", "10 年期美债"],
-  ["dgs2", "2 年期美债"], ["nfci", "NFCI"], ["sp500", "标普 500"],
+  ["payems_diff", "新增非农人数"], ["unrate", "失业率"], ["dgs10", "10 年期美债"],
+  ["dgs2", "2 年期美债"], ["nfci", "NFCI（1971 年起）"], ["sp500", "标普 500"],
 ] as const;
-const DEFAULT_METRICS = ["pce_core_yoy", "cpi_core_yoy", "payems_level"];
+const DEFAULT_METRICS = ["pce_core_yoy", "cpi_core_yoy", "payems_diff"];
 const LAYER_IDS = ["effr", "target", "band", "mid", "recession"];
 const MACRO_IDS = ["pce_core_yoy", "unrate", "payems_diff", "payems_ma3", "t10y2y"];
 
@@ -85,14 +85,14 @@ export function App() {
     try {
       const base = import.meta.env.BASE_URL;
       const [meta, dff, target, events, meetings, recessions, chairs, catalog] = await Promise.all([
-        loadJson<Bundle["meta"]>(`${base}data/meta.json`),
+        loadJson<Bundle["meta"]>(`${base}data/meta.json?v=history2`),
         loadJson<{ points: Bundle["dff"] }>(`${base}data/dff.json`),
         loadJson<Bundle["target"]>(`${base}data/target.json`),
         loadJson<Bundle["events"]>(`${base}data/events.json`),
         loadJson<Bundle["meetings"]>(`${base}data/meetings.json`),
         loadJson<Bundle["recessions"]>(`${base}data/recessions.json`),
         loadJson<Bundle["chairs"]>(`${base}data/chairs.json`),
-        loadJson<Bundle["catalog"]>(`${base}data/indicators.json`),
+        loadJson<Bundle["catalog"]>(`${base}data/indicators.json?v=history2`),
       ]);
       const next: Bundle = { meta, dff: dff.points, target, events, meetings, recessions, chairs, catalog };
       setBundle(next);
@@ -152,7 +152,7 @@ export function App() {
     for (const id of missing) {
       const config = bundle.catalog.find((item) => item.id === id);
       if (!config || config.available === false) continue;
-      loadJson<IndicatorSeries>(`${base}data/indicators/${id}.json`)
+      loadJson<IndicatorSeries>(`${base}data/indicators/${id}.json?v=history2`)
         .then((payload) => setSeries((current) => ({ ...current, [id]: { ...config, ...payload } })))
         .catch(() => setSeries((current) => ({ ...current, [id]: { error: "加载失败" } })));
     }
@@ -787,11 +787,12 @@ function domainOf(bundle: Bundle, fed: FedFundsFile | null): { from: string; to:
   const dates = [
     bundle.meta.coverage.dff_start,
     bundle.meta.coverage.dff_end,
+    bundle.meta.series.SP500?.observation_end,
     bundle.target.upper.at(-1)?.[0],
     bundle.meetings.at(-1)?.end,
     fed?.observation_end,
   ].filter((item): item is string => Boolean(item));
-  return { from: bundle.meta.coverage.dff_start, to: dates.reduce((max, item) => item > max ? item : max) };
+  return { from: "1954-01-01", to: dates.reduce((max, item) => item > max ? item : max) };
 }
 
 async function loadFed(

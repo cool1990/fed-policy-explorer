@@ -61,7 +61,7 @@
   },
   {
     "id": "payems_diff",
-    "name": "新增非农就业",
+    "name": "新增非农人数",
     "series": "PAYEMS",
     "unit": "千人",
     "frequency": "monthly",
@@ -155,7 +155,7 @@
     "chart": "line",
     "seasonal": "非季调",
     "zeroLine": true,
-    "description": "芝加哥联储全国金融状况指数，正值表示金融条件比历史平均水平更紧。"
+    "description": "芝加哥联储全国金融状况指数，1971-01-08 起有周度观测，正值表示金融条件比历史平均水平更紧。"
   },
   {
     "id": "sp500",
@@ -168,6 +168,6 @@
     "chart": "line",
     "seasonal": "非季调",
     "zeroLine": false,
-    "description": "标普 500 价格指数收盘点位，不含股息。来源为 S&P Dow Jones Indices，经 FRED 提供近十年数据。"
+    "description": "标普 500 价格指数收盘点位，不含股息。1954 年起使用导入的历史收盘价，1957-03-04 前为回溯数据。后续由 FRED SP500 补充。"
   }
 ]

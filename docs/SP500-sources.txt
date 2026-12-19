@@ -1,0 +1,11 @@
+﻿标普500价格指数 | 1954-01-04 至 2026-12-18 | 18,365 条记录
+Date 为美国交易日期，Close 为收盘点位，保留两位小数，不含股息再投资。非交易日不填值。
+1957-03-04 正式发布，此前为回溯历史数据。
+https://www.spglobal.com/spdji/en/indices/equity/sp-500/
+数据来源
+1954 至 2016-12-16  历史行情存档 Close 列
+https://github.com/XULetian/SP500-HMM-Predictions/blob/HEAD/SP500.csv
+2016-12-19 至 2026-12-17  FRED SP500，略去空值
+https://fred.stlouisfed.org/series/SP500
+2026-12-18  新浪财经美股 INX 美东时间 16:40 盘后快照，前收与 FRED 一致
+https://finance.sina.com.cn/usstock/quotes/.INX.html
