@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ECharts } from "echarts";
+import { LatestMeeting } from "./components/LatestMeeting";
 import { MeetingDrawer, type MacroRow } from "./components/MeetingDrawer";
 import { MeetingList } from "./components/MeetingList";
 import { RateChart, type PlotPoint } from "./components/RateChart";
@@ -11,6 +12,7 @@ import { indexPoints, levelOn, monthReading, onOrBefore } from "./lib/lookup";
 import { buildPlotLayers, formatEventFlags, parseEventFlags } from "./lib/eventFlags";
 import { briefMarkdown, buildBrief } from "./lib/brief";
 import { presentedSummary, styledSummaryMarkdown, type SourceHighlight } from "./lib/styledSummary";
+import { previousPolicyMeeting, latestPolicyMeeting, type FomcCalendar } from "./lib/latestMeeting";
 import { buildMacroComparisons } from "./lib/macroComparison";
 import { buildCycles, cycleWindow } from "./lib/cycles";
 import { measureSpan } from "./lib/measure";
@@ -46,6 +48,10 @@ export function App() {
   const [series, setSeries] = useState<Record<string, IndicatorSeries | { error: string }>>({});
   const [raw, setRaw] = useState<Record<string, [string, number | null][]>>({});
   const [doc, setDoc] = useState<MeetingDocument | null>(null);
+  const [previousDoc, setPreviousDoc] = useState<MeetingDocument | null>(null);
+  const [latestDoc, setLatestDoc] = useState<MeetingDocument | null>(null);
+  const [latestPreviousDoc, setLatestPreviousDoc] = useState<MeetingDocument | null>(null);
+  const [calendar, setCalendar] = useState<FomcCalendar | null>(null);
   const [docState, setDocState] = useState<"idle" | "loading" | "error" | "ready">("idle");
   const [copied, setCopied] = useState(false);
   const [cluster, setCluster] = useState<PlotPoint[] | null>(null);
@@ -82,6 +88,7 @@ export function App() {
       ]);
       const next: Bundle = { meta, dff: dff.points, target, events, meetings, recessions, chairs, catalog };
       setBundle(next);
+      void loadJson<FomcCalendar>(`${base}data/fomc-calendar.json`).then(setCalendar).catch(() => setCalendar(null));
       const domain = domainOf(next, null);
       const fallback: ViewState = {
         from: domain.from,
@@ -230,6 +237,42 @@ export function App() {
     return () => { cancelled = true; };
   }, [view?.meeting, docTry]);
 
+  useEffect(() => {
+    if (!bundle) return;
+    const latest = latestPolicyMeeting(bundle.meetings);
+    const previous = latest ? previousPolicyMeeting(bundle.meetings, latest) : null;
+    let cancelled = false;
+    if (latest) {
+      loadJson<MeetingDocument>(`${import.meta.env.BASE_URL}data/docs/${latest.id}.json`)
+        .then((payload) => { if (!cancelled) setLatestDoc(payload); })
+        .catch(() => { if (!cancelled) setLatestDoc(null); });
+    }
+    if (previous) {
+      loadJson<MeetingDocument>(`${import.meta.env.BASE_URL}data/docs/${previous.id}.json`)
+        .then((payload) => { if (!cancelled) setLatestPreviousDoc(payload); })
+        .catch(() => { if (!cancelled) setLatestPreviousDoc(null); });
+    }
+    return () => { cancelled = true; };
+  }, [bundle]);
+
+  useEffect(() => {
+    if (!bundle || !view?.meeting) {
+      setPreviousDoc(null);
+      return;
+    }
+    const current = bundle.meetings.find((meeting) => meeting.id === view.meeting);
+    const previous = current ? previousPolicyMeeting(bundle.meetings, current) : null;
+    if (!previous) {
+      setPreviousDoc(null);
+      return;
+    }
+    let cancelled = false;
+    loadJson<MeetingDocument>(`${import.meta.env.BASE_URL}data/docs/${previous.id}.json`)
+      .then((payload) => { if (!cancelled) setPreviousDoc(payload); })
+      .catch(() => { if (!cancelled) setPreviousDoc(null); });
+    return () => { cancelled = true; };
+  }, [view?.meeting, docTry]);
+
   const openMeeting = (id: string) => {
     if (!view) return;
     commit({ ...view, meeting: id, event: null });
@@ -319,6 +362,14 @@ export function App() {
           <button type="button" onClick={() => void loadFed(import.meta.env.BASE_URL, setFed, setFedError)}>重试</button>
         </p>
       )}
+      <LatestMeeting
+        meetings={bundle.meetings}
+        chairs={bundle.chairs}
+        calendar={calendar}
+        currentDocument={latestDoc}
+        previousDocument={latestPreviousDoc}
+        onOpenMeeting={openMeeting}
+      />
       <section className="stats" data-testid="stats">
         <div>
           <span>{showMonthly ? "最新完整月均" : "最新日度有效利率"}</span>
@@ -558,6 +609,8 @@ export function App() {
           meeting={selectedMeeting ? fillHold(selectedMeeting, bundle.target) : null}
           event={selectedEvent}
           document={doc}
+          previousMeeting={selectedMeeting ? previousPolicyMeeting(bundle.meetings, selectedMeeting) : null}
+          previousDocument={previousDoc}
           docState={docState}
           tab={view.tab}
           onTab={(tab: DocTab) => commit({ ...view, tab })}

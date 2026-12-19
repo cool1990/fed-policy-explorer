@@ -20,6 +20,8 @@ interface Props {
   meeting: Meeting | null;
   event: PolicyEvent | null;
   document: MeetingDocument | null;
+  previousMeeting: Meeting | null;
+  previousDocument: MeetingDocument | null;
   docState: "idle" | "loading" | "error" | "ready";
   tab: DocTab;
   onTab: (tab: DocTab) => void;
@@ -139,7 +141,7 @@ export function MeetingDrawer(props: Props) {
             )}
             {props.tab === "summary" && (curatedSummary || props.docState === "ready") && (
               styled
-                ? <StyledSummary summary={styled} document={sourceDocument} onHighlight={props.onHighlight} />
+                ? <StyledSummary summary={styled} document={sourceDocument} meeting={meeting} previousMeeting={props.previousMeeting} previousDocument={props.previousDocument} onHighlight={props.onHighlight} />
                 : <Summary brief={props.brief} onHighlight={props.onHighlight} />
             )}
             {props.tab === "statement" && (
