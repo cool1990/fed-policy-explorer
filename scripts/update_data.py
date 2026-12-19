@@ -212,7 +212,7 @@ def main() -> int:
     series = {}
     for series_id in (
         "DFF", "DFEDTAR", "DFEDTARL", "DFEDTARU", "USREC", "PCEPILFE", "PCEPI",
-        "CPIAUCSL", "CPILFESL", "UNRATE", "PAYEMS", "DGS2", "DGS10",
+        "CPIAUCSL", "CPILFESL", "UNRATE", "PAYEMS", "DGS2", "DGS10", "NFCI", "SP500",
     ):
         path = FRED / f"{series_id}.csv"
         if not path.exists():
