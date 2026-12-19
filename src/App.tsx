@@ -6,7 +6,7 @@ import { MeetingList } from "./components/MeetingList";
 import { RateChart, type PlotPoint } from "./components/RateChart";
 import { decisionSentence, formatNumber } from "./lib/format";
 import { loadJson } from "./lib/load";
-import { addYears } from "./lib/time";
+import { addMonthsIso, addYears } from "./lib/time";
 import { buildSearch, formatMetricToken, parseMetricToken, parseView } from "./lib/urlState";
 import { indexPoints, levelOn, monthReading, onOrBefore } from "./lib/lookup";
 import { buildPlotLayers, formatEventFlags, parseEventFlags } from "./lib/eventFlags";
@@ -14,7 +14,8 @@ import { briefMarkdown, buildBrief } from "./lib/brief";
 import { presentedSummary, styledSummaryMarkdown, type SourceHighlight } from "./lib/styledSummary";
 import { previousPolicyMeeting, latestPolicyMeeting, type FomcCalendar } from "./lib/latestMeeting";
 import { buildMacroComparisons } from "./lib/macroComparison";
-import { buildCycles, cycleWindow } from "./lib/cycles";
+import { CyclePanel } from "./components/CyclePanel";
+import { buildCycles, buildPolicyStages, cycleWindow, type PolicyStage } from "./lib/cycles";
 import { measureSpan } from "./lib/measure";
 import { allowedTransforms, levelChange, percentChange, trailingMean, transformLabel } from "./lib/transforms";
 import { observationsInWindow, toCsv } from "./lib/exportData";
@@ -64,6 +65,8 @@ export function App() {
   const [templates, setTemplates] = useState<ResearchTemplate[]>([]);
   const [highlight, setHighlight] = useState<SourceHighlight | null>(null);
   const [cycleId, setCycleId] = useState<string | null>(null);
+  const [cycleOpen, setCycleOpen] = useState(false);
+  const [rangeOpen, setRangeOpen] = useState(false);
   const [chart, setChart] = useState<ECharts | null>(null);
   const fallbackRef = useRef<ViewState | null>(null);
   const viewRef = useRef<ViewState | null>(null);
@@ -310,7 +313,7 @@ export function App() {
   const visibleMeetings = bundle.meetings.filter((meeting) => meeting.end >= view.from && meeting.start <= view.to && meeting.kind !== "cancelled");
   const meetingIndex = visibleMeetings.findIndex((meeting) => meeting.id === view.meeting);
   const cycles = buildCycles(bundle.events);
-  const activeCycle = cycles.find((cycle) => cycle.id === cycleId) || null;
+  const stages = buildPolicyStages(bundle.events, domain.to);
   const fedIndex = indexPoints(fed?.points || []);
   const measure = measureEnds.length === 2
     ? measureSpan(bundle.events, measureEnds[0], measureEnds[1], showMonthly ? fedIndex : indexPoints(bundle.dff), showMonthly ? "monthly" : "daily", bundle.dff)
@@ -380,56 +383,55 @@ export function App() {
       )}
       <div className="chart-title">
         <h2>联邦基金有效利率</h2>
-        <div className="group" role="group" aria-label="有效利率频率" onKeyDown={(event) => {
-          if (event.key === "ArrowLeft") setFreq("monthly");
-          if (event.key === "ArrowRight") setFreq("daily");
-        }}>
-          <button type="button" aria-pressed={view.rateFreq === "monthly"} data-testid="freq-monthly" onClick={() => setFreq("monthly")}>月均</button>
-          <button type="button" aria-pressed={view.rateFreq === "daily"} data-testid="freq-daily" onClick={() => setFreq("daily")}>日度</button>
-        </div>
-        <label>历史周期
-          <select aria-label="历史周期" value={cycleId || ""} onChange={(event) => {
-            const cycle = cycles.find((item) => item.id === event.target.value);
-            if (!cycle) {
-              setCycleId(null);
-              return;
-            }
-            setCycleId(cycle.id);
-            const nextWindow = cycleWindow(cycle, domain.from, domain.to);
-            commit({ ...view, ...nextWindow });
-          }}>
-            <option value="">选择周期</option>
-            {cycles.slice().reverse().map((cycle) => (
-              <option key={cycle.id} value={cycle.id}>
-                {cycle.direction === "hike" ? "加息" : "降息"} · {cycle.start} 至 {cycle.end}
-              </option>
-            ))}
-          </select>
-        </label>
         <button type="button" className="mobile-only" onClick={() => setToolsOpen((value) => !value)}>{toolsOpen ? "收起菜单" : "更多"}</button>
         <button type="button" onClick={() => setFullscreen((value) => !value)}>{fullscreen ? "退出全屏" : "全屏"}</button>
       </div>
-      {activeCycle && (
-        <p className="cycle-line" data-testid="cycle-stats">
-          {activeCycle.direction === "hike" ? "加息" : "降息"} {activeCycle.count} 次
-          {activeCycle.totalBp === null ? ` · ${activeCycle.gapNote}` : ` · 累计 ${activeCycle.totalBp} bp`}
-          {activeCycle.daysToReverse !== null ? ` · 至反向首次 ${activeCycle.daysToReverse} 天` : " · 尚未反向，末次未确认"}
-          <span> 整轮统计不随窗口改变。</span>
-        </p>
-      )}
-      <div className="chart-controls secondary-tools">
-        <div className="control-row">
-          <span className="control-label">时间</span>
-          <div className="group" role="group" aria-label="时间范围">
-            {[1, 3, 5, 10, 20].map((years) => (
-              <button key={years} type="button" onClick={() => commit({ ...view, from: addYears(domain.to, -years), to: domain.to })}>近 {years} 年</button>
-            ))}
-            <button type="button" onClick={() => commit({ ...view, from: domain.from, to: domain.to })}>全部</button>
-          </div>
-          <label>自<input data-testid="range-from" type="date" value={view.from} min={domain.from} max={view.to} onChange={(event) => commit({ ...view, from: event.target.value })} /></label>
-          <label>至<input data-testid="range-to" type="date" value={view.to} min={view.from} max={domain.to} onChange={(event) => commit({ ...view, to: event.target.value })} /></label>
-          <button type="button" onClick={() => { resetCycle(); restore(); }}>恢复默认</button>
+      <div className="time-bar" data-testid="time-bar">
+        <span className="control-label">时间</span>
+        <div className="group" role="group" aria-label="时间范围">
+          {[1, 3, 5, 10].map((years) => (
+            <button key={years} type="button" onClick={() => commit({ ...view, from: addYears(domain.to, -years), to: domain.to })}>{years} 年</button>
+          ))}
+          <button type="button" onClick={() => commit({ ...view, from: domain.from, to: domain.to })}>全部</button>
         </div>
+        <div className="cycle-anchor">
+          <button type="button" aria-expanded={cycleOpen} data-testid="cycle-toggle" onClick={() => setCycleOpen((value) => !value)}>历史周期</button>
+          {cycleOpen && (
+            <CyclePanel
+              stages={stages}
+              selectedId={cycleId}
+              onClose={() => setCycleOpen(false)}
+              onSelect={(stage: PolicyStage) => {
+                setCycleId(stage.id);
+                const cycle = cycles.find((item) => item.id === stage.id);
+                const nextWindow = cycle
+                  ? cycleWindow(cycle, domain.from, domain.to)
+                  : paddedWindow(stage.start, stage.open ? domain.to : stage.end, domain.from, domain.to);
+                commit({ ...view, ...nextWindow });
+                setCycleOpen(false);
+              }}
+            />
+          )}
+        </div>
+        <button type="button" className="range-chip" onClick={() => setRangeOpen((value) => !value)}>
+          {dotRange(view.from)} – {dotRange(view.to)}
+        </button>
+        {rangeOpen && (
+          <span className="range-inputs">
+            <label>自<input data-testid="range-from" type="date" value={view.from} min={domain.from} max={view.to} onChange={(event) => commit({ ...view, from: event.target.value })} /></label>
+            <label>至<input data-testid="range-to" type="date" value={view.to} min={view.from} max={domain.to} onChange={(event) => commit({ ...view, to: event.target.value })} /></label>
+          </span>
+        )}
+        <button type="button" onClick={() => { resetCycle(); restore(); setCycleOpen(false); }}>恢复默认</button>
+        <div className="group time-freq" role="group" aria-label="有效利率频率" onKeyDown={(event) => {
+          if (event.key === "ArrowLeft") setFreq("monthly");
+          if (event.key === "ArrowRight") setFreq("daily");
+        }}>
+          <button type="button" aria-pressed={view.rateFreq === "daily"} data-testid="freq-daily" onClick={() => setFreq("daily")}>日度</button>
+          <button type="button" aria-pressed={view.rateFreq === "monthly"} data-testid="freq-monthly" onClick={() => setFreq("monthly")}>月均</button>
+        </div>
+      </div>
+      <div className="chart-controls secondary-tools">
         <div className="control-row">
           <span className="control-label">标记</span>
           <div className="group" role="group" aria-label="事件层">
@@ -532,7 +534,7 @@ export function App() {
         meetings={plot.meetings}
         actions={plot.actions}
         indicators={indicators}
-        collapsed={view.collapsed}
+        collapsed={[]}
         from={view.from}
         to={view.to}
         fullFrom={domain.from}
@@ -895,6 +897,19 @@ function csvFor(view: ViewState, effr: [string, number | null][], monthly: boole
     })),
   ];
   return toCsv(rows);
+}
+
+function dotRange(iso: string): string {
+  return iso.replaceAll("-", ".");
+}
+
+function paddedWindow(start: string, end: string, min: string, max: string): { from: string; to: string } {
+  let from = addMonthsIso(start, -12);
+  let to = addMonthsIso(end, 12);
+  if (from < min) from = min;
+  if (to > max) to = max;
+  if (from > to) return { from: min, to: max };
+  return { from, to };
 }
 
 function downloadText(filename: string, text: string) {

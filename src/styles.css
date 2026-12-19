@@ -54,6 +54,30 @@ h1, h2, h3 { font-weight: 600; margin: 0; }
 .preset-menu summary { cursor: pointer; }
 .chart-caption, .cycle-line, .history-read { padding: 4px 8px; font-size: 12px; }
 .chart-title h2 { font-size: 16px; }
+.time-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; padding: 8px; background: #fff; border: 1px solid #e6e9ee; }
+.time-freq { margin-left: auto; }
+.cycle-anchor { position: relative; }
+.range-chip { font-variant-numeric: tabular-nums; }
+.range-inputs { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cycle-panel {
+  position: absolute; z-index: 8; top: calc(100% + 6px); left: 0; width: min(640px, calc(100vw - 32px));
+  background: #fff; border: 1px solid #d5dbe3; box-shadow: 0 10px 28px rgba(22, 36, 48, 0.12); padding: 10px;
+}
+.cycle-panel-head, .cycle-panel-tools { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.cycle-panel-tools { margin: 8px 0; }
+.cycle-close { border: 0; background: none; font-size: 18px; }
+.cycle-sort { border: 0; background: none; color: #5c6778; }
+.cycle-table-wrap { max-height: 360px; overflow: auto; }
+.cycle-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cycle-table th, .cycle-table td { padding: 6px 4px; border-bottom: 1px solid #eef1f4; text-align: left; white-space: nowrap; }
+.cycle-table tbody tr { cursor: pointer; }
+.cycle-table th { color: #5c6778; font-weight: 600; }
+.stage-pill { border: 0; border-radius: 999px; padding: 2px 8px; }
+.stage-hike { background: #fde8e4; color: #9a3412; }
+.stage-cut { background: #e5f4ea; color: #1f6b45; }
+.stage-hold { background: #eef1f4; color: #3d4a5c; }
+.bp-up { color: #9a3412; }
+.bp-down { color: #1f6b45; }
 .history-read, .cycle-line { background: #fff; border: 1px solid #e6e9ee; margin: 6px 0; }
 .data-status { position: relative; }
 .data-status table { font-size: 12px; background: #fff; }
@@ -152,6 +176,8 @@ tr.is-selected { background: #f8efe8; }
 .cluster-pop { position: fixed; left: 16px; bottom: 16px; background: #fff; border: 1px solid #d5dbe3; padding: 8px; z-index: 6; display: grid; gap: 4px; }
 @media (max-width: 800px) {
   .latest-cards { grid-template-columns: 1fr 1fr; }
+  .cycle-panel { left: 0; width: calc(100vw - 32px); }
+  .cycle-table { font-size: 11px; }
   .app { padding: 8px 8px 32px; }
   .app.with-drawer { margin-right: 0; }
   body:has(.drawer) { overflow: hidden; }
