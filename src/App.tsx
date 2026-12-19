@@ -281,6 +281,27 @@ export function App() {
     commit({ ...view, meeting: id, event: null });
   };
 
+  const [rawErrors, setRawErrors] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const needed = new Set<string>();
+    for (const token of view?.metrics || []) {
+      const ref = parseMetricToken(token);
+      const config = bundle?.catalog.find(item => item.id === ref.id);
+      if (config && ref.transform && needsRaw(ref.transform, config.transform)
+          && !raw[config.series] && !rawErrors.includes(config.series)) needed.add(config.series);
+    }
+    for (const id of needed) {
+      loadJson<{ points: [string, number | null][] }>(`${import.meta.env.BASE_URL}data/raw/${id}.json`)
+        .then(({ points }) => {
+          if (!points?.length) throw new Error("原始序列为空");
+          if (!cancelled) setRaw(current => ({ ...current, [id]: points }));
+        })
+        .catch(() => { if (!cancelled) setRawErrors(current => [...current, id]); });
+    }
+    return () => { cancelled = true; };
+  }, [bundle, view?.metrics, raw, rawErrors]);
+
   if (loading) return <p className="status">正在读取本地数据…</p>;
   if (error || !bundle || !view) {
     return (
@@ -298,11 +319,17 @@ export function App() {
     const item = series[ref.id];
     if (!item || "error" in item) return [];
     const transform = ref.transform || item.transform;
-    return [{ ...item, axis: ref.axis, points: applyTransform(item, transform, raw), unitLabel: transform === "bp" ? "bp" : item.unit }];
+    if (needsRaw(transform, item.transform) && !raw[item.series]) return [];
+    const unit = transform === "bp" ? "bp" : transform === "pp" ? "百分点" : item.unit;
+    const name = transform === item.transform ? item.name : item.series + " · " + transformLabel(transform);
+    return [{ ...item, name, transform, unit, axis: ref.axis, points: applyTransform(item, transform, raw), unitLabel: unit }];
   });
+  const exportReady = indicators.length === view.metrics.length &&
+    (view.rateFreq === "daily" || monthlyReady || Boolean(fedError));
   const failed = view.metrics.filter((token) => {
     const item = series[parseMetricToken(token).id];
-    return item && "error" in item;
+    const { transform } = parseMetricToken(token);
+    return item && ("error" in item || (transform && needsRaw(transform, item.transform) && rawErrors.includes(item.series)));
   });
   const selectedMeeting = view.meeting ? meetingById.get(view.meeting) || null : null;
   const selectedEvent = view.event ? bundle.events.find((item) => item.id === view.event) || null : null;
@@ -359,7 +386,8 @@ export function App() {
           <button type="button" onClick={() => void copyLink(view, setCopied)} data-testid="copy-link">{copied ? "已复制" : "分享"}</button>
         </div>
       </header>
-      {!monthlyReady && (
+      {view.rateFreq === "monthly" && !monthlyReady && !fedError && <p className="status">正在加载月均数据…</p>}
+      {view.rateFreq === "monthly" && !monthlyReady && fedError && (
         <p className="status" data-testid="fed-fallback">
           月均暂不可用，当前显示日度。{fedError || ""}
           <button type="button" onClick={() => void loadFed(import.meta.env.BASE_URL, setFed, setFedError)}>重试</button>
@@ -461,8 +489,8 @@ export function App() {
             <button type="button" aria-pressed={view.chairs} onClick={() => commit({ ...view, chairs: !view.chairs })}>主席</button>
           </div>
           <button type="button" aria-pressed={measuring} data-testid="measure-toggle" onClick={() => { setMeasuring((value) => !value); if (measuring) return; setMeasureEnds([]); }}>{measuring ? "结束测量" : "测量"}</button>
-          <button type="button" onClick={() => downloadPng(chart, view, monthlyEnd, bundle.meta.as_of)}>导出 PNG</button>
-          <button type="button" onClick={() => downloadText("view.csv", csvFor(view, effr, showMonthly, indicators))}>导出 CSV</button>
+          <button type="button" disabled={!chart || !exportReady} onClick={() => downloadPng(chart, { ...view, rateFreq: showMonthly ? "monthly" : "daily" }, monthlyEnd, bundle.meta.as_of)}>导出 PNG</button>
+          <button type="button" disabled={!exportReady} onClick={() => downloadText("view.csv", csvFor(view, effr, showMonthly, indicators))}>导出 CSV</button>
           <button type="button" onClick={() => {
             if (!selectedMeeting) return;
             const presented = brief ? presentedSummary(selectedMeeting, brief) : null;
@@ -491,9 +519,6 @@ export function App() {
                   const next = [...view.metrics];
                   next[index] = formatMetricToken(ref.id, ref.axis, transform === config?.transform ? "" : transform);
                   commit({ ...view, metrics: next });
-                  if (config && ["yoy", "mom", "ann3", "ann6", "diff", "diff_ma3", "level"].includes(transform)) {
-                    void ensureRaw(config.series, raw, setRaw);
-                  }
                 }}>
                   {allowedTransforms(config?.series || "", config?.transform || "level").map((id) => (
                     <option key={id} value={id}>{transformLabel(id)}</option>
@@ -518,7 +543,7 @@ export function App() {
       {failed.map((token) => (
         <p key={token} className="status">
           {bundle.catalog.find((item) => item.id === parseMetricToken(token).id)?.name} 加载失败，主图仍可使用。
-          <button type="button" onClick={() => setSeries((current) => { const next = { ...current }; delete next[parseMetricToken(token).id]; return next; })}>重试</button>
+          <button type="button" onClick={() => { setRawErrors([]); setSeries((current) => { const next = { ...current }; delete next[parseMetricToken(token).id]; return next; }); }}>重试</button>
         </p>
       ))}
       <RateChart
@@ -765,8 +790,9 @@ async function loadFed(
   setError: (value: string | null) => void,
 ) {
   try {
+    setError(null);
     const payload = await loadJson<FedFundsFile>(`${base}data/fedfunds.json`);
-    if (payload.frequency !== "monthly" || payload.id !== "FEDFUNDS") throw new Error("月均文件频率不对");
+    if (payload.frequency !== "monthly" || payload.id !== "FEDFUNDS" || !payload.points?.some(point => point[1] !== null)) throw new Error("月均文件无可用数据或频率不对");
     setFed(payload);
     setError(null);
   } catch (reason) {
@@ -820,14 +846,8 @@ function placeMetric(view: ViewState, index: number, axis: MetricAxis, bundle: B
   commit({ ...view, metrics: next });
 }
 
-async function ensureRaw(seriesId: string, raw: Record<string, [string, number | null][]>, setRaw: (value: Record<string, [string, number | null][]>) => void) {
-  if (raw[seriesId]) return;
-  try {
-    const payload = await loadJson<{ points: [string, number | null][] }>(`${import.meta.env.BASE_URL}data/raw/${seriesId}.json`);
-    setRaw({ ...raw, [seriesId]: payload.points });
-  } catch {
-    setRaw({ ...raw });
-  }
+function needsRaw(transform: string, base: string) {
+  return transform !== base && ["yoy", "mom", "ann3", "ann6", "diff", "diff_ma3", "level"].includes(transform);
 }
 
 function applyTransform(item: IndicatorSeries, transform: string, raw: Record<string, [string, number | null][]>): [string, number | null][] {
@@ -893,7 +913,7 @@ function csvFor(view: ViewState, effr: [string, number | null][], monthly: boole
       frequency: item.frequency,
       unit: item.unit,
       source: item.series,
-      note: item.description,
+      note: item.name + " · " + transformLabel(item.transform),
     })),
   ];
   return toCsv(rows);

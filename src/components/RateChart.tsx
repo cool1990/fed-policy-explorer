@@ -5,7 +5,7 @@ import { daysBetween, fromUtcNoon, utcNoon } from "../lib/time";
 import { formatNumber } from "../lib/format";
 import { chartFrame } from "../lib/chartFrame";
 import { clusterByPixel, type Cluster } from "../lib/cluster";
-import { indexPoints, levelOn, monthReading } from "../lib/lookup";
+import { indexPoints, levelOn, monthReading, observation, policyDate } from "../lib/lookup";
 import { markerLabel } from "../lib/markerLabel";
 import { monthAnchors, nearestIso, panBy, windowLevels, yExtent, zoomAbout } from "../lib/viewport";
 import { eventsOnReading } from "../lib/tooltipEvents";
@@ -718,21 +718,21 @@ function tooltip(params: unknown, props: Props): string {
     }
   }
   if (props.layers.includes("target") || props.layers.includes("band")) {
-    const level = levelOn(date, props.target);
+    const cutoff = props.daily[props.daily.length - 1]?.[0] || props.to;
+    const policy = policyDate(date, props.rateFreq === "monthly", props.to < cutoff ? props.to : cutoff);
+    const level = levelOn(policy.date, props.target);
     if (level) {
       const text = Math.abs(level.lower - level.upper) < 1e-9
         ? `${formatNumber(level.lower, 2)}%`
         : `${formatNumber(level.lower, 2)}%–${formatNumber(level.upper, 2)}%`;
-      lines.push(`当日已生效目标 ${text}`);
+      lines.push(`${policy.label}（${policy.date}）已生效目标 ${text}`);
     }
   }
   for (const indicator of props.indicators) {
     if (indicator.axis === "sub" && props.collapsed.includes(indicator.id)) continue;
-    const point = indicator.frequency === "monthly" || indicator.frequency === "weekly"
-      ? indicator.points.find((item) => item[0].slice(0, 7) === date.slice(0, 7))
-      : indicator.points.find((item) => item[0] === date);
-    if (!point || point[1] === null) lines.push(`${indicator.name}：该期无观测`);
-    else lines.push(`${indicator.name}：${formatNumber(point[1], indicator.precision)} ${indicator.unitLabel || indicator.unit}（${point[0]}）`);
+    const point = observation(indicator.points, indicator.frequency, date);
+    if (!point || point.value === null) lines.push(`${indicator.name}：该期无观测`);
+    else lines.push(`${indicator.name}：${formatNumber(point.value, indicator.precision)} ${indicator.unitLabel || indicator.unit}（${point.date}）`);
   }
   const monthly = props.rateFreq === "monthly";
   const hits = eventsOnReading([...props.turns, ...props.meetings, ...props.actions], date, monthly);
