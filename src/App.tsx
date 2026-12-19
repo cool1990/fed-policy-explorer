@@ -370,17 +370,6 @@ export function App() {
         previousDocument={latestPreviousDoc}
         onOpenMeeting={openMeeting}
       />
-      <section className="stats" data-testid="stats">
-        <div>
-          <span>{showMonthly ? "最新完整月均" : "最新日度有效利率"}</span>
-          <strong>{headlineRate(showMonthly, fed, bundle)}</strong>
-          <small>{showMonthly ? fed?.observation_end : bundle.meta.latest.dff?.date}</small>
-        </div>
-        <StatRange lower={bundle.meta.latest.target_lower} upper={bundle.meta.latest.target_upper} />
-        <Stat label="核心 PCE 同比" item={bundle.meta.latest.pce_core_yoy} digits={2} unit="%" />
-        <Stat label="失业率" item={bundle.meta.latest.unrate} digits={1} unit="%" />
-        <Stat label="新增非农" item={bundle.meta.latest.payems_diff} digits={0} unit="千人" />
-      </section>
       {selectedMeeting && (
         <section className="history-read" data-testid="history-read">
           <strong>{selectedMeeting.end} 历史读数</strong>
@@ -741,30 +730,6 @@ function AddMetric({ view, bundle, commit, setNotice, templates }: { view: ViewS
       </details>
     </span>
   );
-}
-
-function Stat({ label, item, digits, unit }: { label: string; item: { date: string; value: number } | null | undefined; digits: number; unit: string }) {
-  return (
-    <div>
-      <span>{label}</span>
-      <strong>{item ? `${formatNumber(item.value, digits)}${unit}` : "暂无数据"}</strong>
-      <small>最新数据 {item ? item.date : ""}</small>
-    </div>
-  );
-}
-
-function StatRange({ lower, upper }: { lower: { date: string; value: number } | null | undefined; upper: { date: string; value: number } | null | undefined }) {
-  const text = lower && upper ? `${formatNumber(lower.value, 2)}%–${formatNumber(upper.value, 2)}%` : "暂无数据";
-  return <div><span>最新目标区间</span><strong>{text}</strong><small>最新数据 {upper?.date || lower?.date || ""}</small></div>;
-}
-
-function headlineRate(monthly: boolean, fed: FedFundsFile | null, bundle: Bundle): string {
-  if (monthly && fed?.observation_end) {
-    const point = [...fed.points].reverse().find((item) => item[1] !== null);
-    return point ? `${formatNumber(point[1], 2)}%` : "暂无数据";
-  }
-  const item = bundle.meta.latest.dff;
-  return item ? `${formatNumber(item.value, 2)}%` : "暂无数据";
 }
 
 function monthText(index: ReturnType<typeof indexPoints>, iso: string): string {
