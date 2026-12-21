@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Meeting, MeetingDocument } from "../types";
 import {
   inSiteParagraphs,
-  releaseDayLabel,
+
   resolveSource,
   sourceCaption,
   type StyledMeetingSummary,
@@ -78,39 +78,6 @@ export function StyledSummary({ summary, document, meeting, previousMeeting, pre
           {!summary.reasons.judgment && sources.length === 0 ? <p className="macro-note">暂无已核验的决策理由。</p> : null}
         </ReasonBody>
       </section>
-      {summary.macro.rows.some(row => row.current) && <section className="split" data-testid="summary-macro">
-        <h3>原摘要数据 · 决策日口径</h3>
-        <p className="macro-note">{summary.macro.subtitle}</p>
-        <table className="pre-macro">
-          <thead>
-            <tr>
-              <th>指标 / 统计期</th>
-              <th>本次</th>
-              <th>上次</th>
-              <th>变化</th>
-              <th>发布日期</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.macro.rows.map((row) => (
-              <tr key={row.name}>
-                <td>
-                  <span className="ind-name">{row.name}</span>
-                  <span className="ind-period">{row.period}</span>
-                </td>
-                <td>{row.current}</td>
-                <td>{row.previous}</td>
-                <td>{row.change}</td>
-                <td>
-                  {row.releasedOn && row.releaseUrl ? (
-                    <a href={row.releaseUrl} target="_blank" rel="noreferrer" title={row.releasedOn}>{releaseDayLabel(row.releasedOn)}</a>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>}
     </article>
   );
 }

@@ -1,9 +1,11 @@
+import Press from "./Press"
+import Monitor from "./Monitor";
+import { I, Rail, pages } from "./Studio";
 import localCatalog from "../data/config/indicators.json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ECharts } from "echarts";
 import { LatestMeeting } from "./components/LatestMeeting";
-import { MeetingDrawer, type MacroRow } from "./components/MeetingDrawer";
-import { MeetingList } from "./components/MeetingList";
+import { MeetingDrawer } from "./components/MeetingDrawer";
 import { RateChart, type PlotPoint } from "./components/RateChart";
 import { decisionSentence, formatNumber } from "./lib/format";
 import { loadJson } from "./lib/load";
@@ -14,14 +16,12 @@ import { buildPlotLayers, formatEventFlags, parseEventFlags } from "./lib/eventF
 import { briefMarkdown, buildBrief } from "./lib/brief";
 import { presentedSummary, styledSummaryMarkdown, type SourceHighlight } from "./lib/styledSummary";
 import { previousPolicyMeeting, latestPolicyMeeting, type FomcCalendar } from "./lib/latestMeeting";
-import { buildMacroComparisons } from "./lib/macroComparison";
 import { CyclePanel } from "./components/CyclePanel";
 import { buildCycles, buildPolicyStages, cycleWindow, type PolicyStage } from "./lib/cycles";
 import { measureSpan } from "./lib/measure";
 import { allowedTransforms, transformLabel } from "./lib/transforms";
 import { csvFor, downloadText, downloadPng } from "./lib/downloads";
 import { applyTransform, needsRaw } from "./lib/metricValues";
-import { lazy, Suspense } from "react";
 import { isIsoDate } from "./lib/urlState";
 import { PRESET_TEMPLATES, applyTemplate, loadTemplates, type ResearchTemplate } from "./lib/templates";
 import type {
@@ -40,15 +40,13 @@ import type {
 const EXTRA_KEYS = ["events", "meetings", "recessions", "chairs"] as const;
 const EXTRA_NAMES = { events: "政策事件", meetings: "会议", recessions: "衰退区间", chairs: "主席任期" };
 const DEFAULT_LAYERS = ["effr", "target", "band", "recession"];
-const Research = lazy(() => import("./components/Research"));
 const MENU_METRICS = [
   ["pce_core_yoy", "核心 PCE 同比"], ["cpi_core_yoy", "核心 CPI 同比"],
   ["payems_diff", "新增非农人数"], ["unrate", "失业率"], ["dgs10", "10 年期美债"],
   ["dgs2", "2 年期美债"], ["nfci", "NFCI（1971 年起）"], ["sp500", "标普 500"],
 ] as const;
-const DEFAULT_METRICS = ["pce_core_yoy", "cpi_core_yoy", "payems_diff"];
+const DEFAULT_METRICS = ["nfci", "pce_core_yoy", "unrate"];
 const LAYER_IDS = ["effr", "target", "band", "mid", "recession"];
-const MACRO_IDS = ["pce_core_yoy", "unrate", "payems_diff", "payems_ma3", "t10y2y"];
 
 export function App() {
   const [bundle, setBundle] = useState<Bundle | null>(null);
@@ -86,7 +84,9 @@ export function App() {
   viewRef.current = view;
 
   const [catalogFallback, setCatalogFallback] = useState(false);
-  const [research, setResearch] = useState(false);
+  const [page, setPage] = useState(() => /[?#&](from|to|metrics|meeting|events)=/.test(location.href)?2:0);
+  const [tool, setTool] = useState("");
+  const go = (i:number) => { setPage(i); setTool(""); setFullscreen(false); window.scrollTo(0,0); };
   const [extras, setExtras] = useState<Record<string, string>>({});
   const loadExtra = useCallback((key: "chairs" | "events" | "meetings" | "recessions") => {
     setExtras(old => ({ ...old, [key]: "加载中" }));
@@ -120,7 +120,7 @@ export function App() {
       const fallback: ViewState = {
         from: domain.from,
         to: domain.to,
-        events: "both",
+        events: "turns",
         layers: DEFAULT_LAYERS,
         metrics: DEFAULT_METRICS.filter((id) => catalog.some((item) => item.id === id)),
         collapsed: [],
@@ -132,7 +132,7 @@ export function App() {
         yZero: false,
       };
       fallbackRef.current = fallback;
-      setView(sanitize(parseView(window.location.search, fallback), catalog));
+      setView(sanitize(parseView((window.location.hash.slice(1) || window.location.search), fallback), catalog));
       void loadFed(base, setFed, setFedError);
       for (const key of EXTRA_KEYS) loadExtra(key);
     } catch (reason) {
@@ -151,7 +151,7 @@ export function App() {
   useEffect(() => {
     const onPop = () => {
       if (!bundle || !fallbackRef.current) return;
-      setView(sanitize(parseView(window.location.search, fallbackRef.current), bundle.catalog));
+      setView(sanitize(parseView((window.location.hash.slice(1) || window.location.search), fallbackRef.current), bundle.catalog));
       setHighlight(null);
     };
     window.addEventListener("popstate", onPop);
@@ -159,7 +159,7 @@ export function App() {
   }, [bundle]);
 
   const wantedIds = useMemo(() => {
-    const ids = new Set<string>(view?.meeting ? MACRO_IDS : []);
+    const ids = new Set<string>();
     for (const token of view?.metrics || []) ids.add(parseMetricToken(token).id);
     return [...ids];
   }, [view?.metrics, view?.meeting]);
@@ -183,7 +183,7 @@ export function App() {
     if (!previous || previous.from !== next.from || previous.to !== next.to) {
       homeRef.current = { from: next.from, to: next.to };
     }
-    const url = `${window.location.pathname}?${buildSearch(next)}`;
+    const url = `#${buildSearch(next)}`;
     if (mode === "push") window.history.pushState(null, "", url);
     else window.history.replaceState(null, "", url);
     setView(next);
@@ -198,7 +198,7 @@ export function App() {
     dragRef.current.active = true;
     window.clearTimeout(dragRef.current.timer);
     dragRef.current.timer = window.setTimeout(() => { dragRef.current.active = false; }, 500);
-    const url = `${window.location.pathname}?${buildSearch(next)}`;
+    const url = `#${buildSearch(next)}`;
     if (mode === "push") window.history.pushState(null, "", url);
     else window.history.replaceState(null, "", url);
     setView(next);
@@ -364,7 +364,6 @@ export function App() {
   const selectedDate = selectedMeeting?.end || selectedEvent?.date || null;
   const flags = parseEventFlags(view.events, "both");
 
-  const listedMeetings = bundle.meetings.map((meeting) => fillHold(meeting, bundle.target));
   const visibleMeetings = bundle.meetings.filter((meeting) => meeting.end >= view.from && meeting.start <= view.to && meeting.kind !== "cancelled");
   const meetingIndex = visibleMeetings.findIndex((meeting) => meeting.id === view.meeting);
   const cycles = buildCycles(bundle.events);
@@ -373,7 +372,6 @@ export function App() {
   const measure = measureEnds.length === 2
     ? measureSpan(bundle.events, measureEnds[0], measureEnds[1], showMonthly ? fedIndex : indexPoints(bundle.dff), showMonthly ? "monthly" : "daily", bundle.dff)
     : null;
-  const macro = selectedMeeting ? macroRows(selectedMeeting, bundle.meetings, series) : [];
   const brief = selectedMeeting ? buildBrief(fillHold(selectedMeeting, bundle.target), doc, {
     updated: "2026-12-16",
     monthRate: fed ? `会议所在月有效利率月均 ${monthText(fedIndex, selectedMeeting.end)}。这是全月平均值，含会后数据，不能作为会前依据。` : null,
@@ -403,17 +401,13 @@ export function App() {
 
   return (
     <div className={`${view.meeting || view.event ? "app with-drawer" : "app"}${fullscreen ? " is-fullscreen" : ""}${toolsOpen ? " tools-open" : ""}`}>
-      <header className="top">
-        <div>
-          <h1>Fed Policy Explorer</h1>
-          <p>有效利率日度截至 {bundle.meta.as_of} · 月均截至 {monthlyEnd || "暂无"}</p>
-        </div>
-        <div className="top-actions">
-          <DataStatus meta={bundle.meta} />
-          <a href="#method">方法与口径</a>
-          <button type="button" onClick={() => void copyLink(view, setCopied)} data-testid="copy-link">{copied ? "已复制" : "分享"}</button>
-        </div>
-      </header>
+      {!fullscreen && <Rail bundle={bundle} open={openMeeting} page={page} go={go}/>}
+      {!fullscreen && <header className="top">
+        <div><h1>{pages[page]}</h1><p>{["从利率预期、金融条件和经济环境观察政策传导","逐次解读决议、声明、记者会与纪要","联邦基金利率与金融、经济指标同期对照"][page]}</p></div>
+        <div className="top-actions">{page===2 && <>
+        <button className="primary" onClick={()=>void copyLink(view,setCopied)}><I id="share"/>{copied?"已复制":"分享图表"}</button></>}</div>
+      </header>}
+      {page===0 && !fullscreen && <Monitor/>}
       {catalogFallback && <p className="status">指标目录加载失败，已使用内置目录。</p>}
       {EXTRA_KEYS.map(key => extras[key] && (
         <span className="status" key={key}>{EXTRA_NAMES[key]}{extras[key]}
@@ -427,12 +421,8 @@ export function App() {
           <button type="button" onClick={() => void loadFed(import.meta.env.BASE_URL, setFed, setFedError)}>重试</button>
         </p>
       )}
-      <details className="research" onToggle={e => setResearch(e.currentTarget.open)}>
-        <summary>政策周期对比 · 历史数据版本</summary>
-        {research && <Suspense fallback={<p>正在加载研究面板…</p>}>
-          <Research bundle={bundle} cycles={cycles} initialDate={selectedDate || view.to} />
-        </Suspense>}
-      </details>
+
+      {page===1 && <>
       <LatestMeeting
         meetings={bundle.meetings}
         chairs={bundle.chairs}
@@ -441,6 +431,10 @@ export function App() {
         previousDocument={latestPreviousDoc}
         onOpenMeeting={openMeeting}
       />
+        <Press/>
+      </>}
+      {page===2 && !fullscreen && <div className="presets">对照组合　{([["综合","nfci","pce_core_yoy","unrate"],["金融条件","nfci","dgs2","dgs10","sp500"],["经济环境","pce_core_yoy","cpi_core_yoy","payems_diff","unrate"]]).map(([name,...metrics])=><button key={name} onClick={()=>commit({...view,metrics,collapsed:[]})}>{name}</button>)}</div>}
+      {page===2 && <section className="canvas">
       {selectedMeeting && (
         <section className="history-read" data-testid="history-read">
           <strong>{selectedMeeting.end} 历史读数</strong>
@@ -451,16 +445,16 @@ export function App() {
       )}
       <div className="chart-title">
         <h2>联邦基金有效利率</h2>
-        <button type="button" className="mobile-only" onClick={() => setToolsOpen((value) => !value)}>{toolsOpen ? "收起菜单" : "更多"}</button>
-        <button type="button" onClick={() => setFullscreen((value) => !value)}>{fullscreen ? "退出全屏" : "全屏"}</button>
+        {(["stack","tune","export"] as const).map((id,i)=><button key={id} aria-pressed={tool===id} onClick={()=>{setTool(tool===id?"":id);setToolsOpen(true)}}><I id={id}/>{["图层","指标 · "+view.metrics.length,"导出"][i]}</button>)}
+        <button type="button" onClick={() => setFullscreen(!fullscreen)}><I id="expand"/>{fullscreen?"退出":"全屏"}</button>
       </div>
       <div className="time-bar" data-testid="time-bar">
         <span className="control-label">时间</span>
         <div className="group" role="group" aria-label="时间范围">
-          {[1, 3, 5, 10].map((years) => (
-            <button key={years} type="button" onClick={() => commit({ ...view, from: addYears(domain.to, -years), to: domain.to })}>{years} 年</button>
+          {[1, 3, 5, 10, 20].map((years) => (
+            <button key={years} aria-pressed={view.from===addYears(domain.to,-years) && view.to===domain.to} type="button" onClick={() => commit({ ...view, from: addYears(domain.to, -years), to: domain.to })}>{years} 年</button>
           ))}
-          <button type="button" onClick={() => commit({ ...view, from: domain.from, to: domain.to })}>全部</button>
+          <button type="button" aria-pressed={view.from===domain.from && view.to===domain.to} onClick={() => commit({ ...view, from: domain.from, to: domain.to })}>全部</button>
         </div>
         <div className="cycle-anchor">
           <button type="button" aria-expanded={cycleOpen} data-testid="cycle-toggle" onClick={() => setCycleOpen((value) => !value)}>历史周期</button>
@@ -499,7 +493,7 @@ export function App() {
           <button type="button" aria-pressed={view.rateFreq === "monthly"} data-testid="freq-monthly" onClick={() => setFreq("monthly")}>月均</button>
         </div>
       </div>
-      <div className="chart-controls secondary-tools">
+      <div className={"chart-controls subtools "+(tool||"closed")}>
         <div className="control-row">
           <span className="control-label">标记</span>
           <div className="group" role="group" aria-label="事件层">
@@ -529,9 +523,10 @@ export function App() {
             <button type="button" aria-pressed={view.chairs} onClick={() => commit({ ...view, chairs: !view.chairs })}>主席</button>
           </div>
           <button type="button" aria-pressed={measuring} data-testid="measure-toggle" onClick={() => { setMeasuring((value) => !value); if (measuring) return; setMeasureEnds([]); }}>{measuring ? "结束测量" : "测量"}</button>
+        </div><div className="control-row">
           <button type="button" disabled={!chart || !exportReady || Object.values(extras).includes("加载中")} onClick={() => downloadPng(chart, { ...view, rateFreq: showMonthly ? "monthly" : "daily" }, monthlyEnd, bundle.meta.as_of)}>导出 PNG</button>
           <button type="button" disabled={!exportReady} onClick={() => downloadText("view.csv", csvFor(view, effr, showMonthly, indicators))}>导出 CSV</button>
-          <button type="button" onClick={() => {
+          <button type="button" disabled={!selectedMeeting} title="选择一场会议后导出" onClick={() => {
             if (!selectedMeeting) return;
             const presented = brief ? presentedSummary(selectedMeeting, brief) : null;
             const text = presented ? styledSummaryMarkdown(selectedMeeting, presented) : brief ? briefMarkdown(selectedMeeting, brief) : "";
@@ -574,6 +569,10 @@ export function App() {
           })}
           <AddMetric view={view} bundle={bundle} commit={commit} setNotice={setNotice} templates={templates} />
         </div>
+      </div>
+      <div className="keyline">
+      {([["effr","有效利率"],["target","政策目标"],["band","目标区间"],["recession","衰退期"]]).map(([id,title])=><button key={id} className={view.layers.includes(id)?"":"muted"} onClick={()=>commit({...view,layers:toggle(view.layers,id)})}><i className={id}/>{title}</button>)}
+      <button onClick={()=>{setMeasuring(!measuring);setMeasureEnds([])}} aria-pressed={measuring}>↔ 区间测量</button>
       </div>
       {notice && <p className="status">{notice}</p>}
       {measure && (
@@ -663,8 +662,8 @@ export function App() {
           <button type="button" onClick={() => setCluster(null)}>关闭</button>
         </div>
       )}
-      {!fullscreen && <MeetingList meetings={listedMeetings} from={view.from} to={view.to} selected={view.meeting} onOpen={openMeeting} />}
-      {!fullscreen && (
+      </section>}
+      {!fullscreen && <details className="sources"><summary>数据来源与计算口径 · 历史库 {bundle.meta.as_of}</summary><DataStatus meta={bundle.meta}/>
         <section id="method" className="method">
           <h2>方法与口径</h2>
           <p>{bundle.meta.method}</p>
@@ -672,8 +671,13 @@ export function App() {
           <p>目标利率 1982-09-27 至 2008-12-15 用 DFEDTAR。1994-02-04 以前为历史重建。2008-12-16 起用目标区间上下限。拐点按政策事件表计算，不按月均折线的峰谷识别。</p>
           <p>会议 {bundle.meta.coverage.meeting_count} 场。完整中文总结 {bundle.meta.coverage.summary_complete ?? bundle.meta.coverage.summaries}，声明摘录 {bundle.meta.coverage.summary_excerpt ?? "—"}，不把摘录算进总结。声明全文 {bundle.meta.coverage.statement_text}，纪要或历史记录全文 {bundle.meta.coverage.minutes_text}。</p>
           {bundle.meta.notes.map((note) => <p key={note}>{note}</p>)}
-        </section>
-      )}
+        </section></details>}
+      {selectedMeeting && <div className="summary-export">          <button type="button" disabled={!selectedMeeting} title="选择一场会议后导出" onClick={() => {
+            if (!selectedMeeting) return;
+            const presented = brief ? presentedSummary(selectedMeeting, brief) : null;
+            const text = presented ? styledSummaryMarkdown(selectedMeeting, presented) : brief ? briefMarkdown(selectedMeeting, brief) : "";
+            if (text) downloadText(`${selectedMeeting.id}.md`, text);
+          }}>导出总结</button></div>}
       {(selectedMeeting || selectedEvent) && (
         <MeetingDrawer
           meeting={selectedMeeting ? fillHold(selectedMeeting, bundle.target) : null}
@@ -692,7 +696,6 @@ export function App() {
             commit({ ...view, tab }, "replace");
           }}
           onBackToSummary={() => commit({ ...view, tab: "summary" })}
-          macro={macro}
           canPrev={meetingIndex > 0}
           canNext={meetingIndex >= 0 && meetingIndex < visibleMeetings.length - 1}
           onClose={() => commit({ ...view, meeting: null, event: null })}
@@ -721,7 +724,7 @@ export function App() {
 function DataStatus({ meta }: { meta: Bundle["meta"] }) {
   const rows = Object.values(meta.series);
   return (
-    <details className="data-status">
+    <details className="data-status" open>
       <summary>数据状态{meta.stale ? " · 有异常" : ""}</summary>
       <div className="table-scroll">
         <table>
@@ -896,18 +899,6 @@ function placeMetric(view: ViewState, index: number, axis: MetricAxis, bundle: B
   commit({ ...view, metrics: next });
 }
 
-function macroRows(meeting: Meeting, meetings: Meeting[], series: Record<string, IndicatorSeries | { error: string }>): MacroRow[] {
-  return buildMacroComparisons(meeting, meetings, series, MACRO_IDS).map((row) => ({
-    name: row.name,
-    current: row.current ?? "缺失",
-    previous: row.previous ?? "缺失",
-    change: row.change ?? "缺失",
-    period: `${row.observedOn || "—"} · 事后数据对照 · 最新修订`,
-    observedOn: row.observedOn,
-    frequency: row.frequency,
-  }));
-}
-
 function shiftMeeting(list: Meeting[], current: string | null, step: number, openMeeting: (id: string) => void) {
   const index = list.findIndex((meeting) => meeting.id === current);
   const next = list[index + step];
@@ -915,9 +906,9 @@ function shiftMeeting(list: Meeting[], current: string | null, step: number, ope
 }
 
 async function copyLink(view: ViewState, setCopied: (value: boolean) => void) {
-  const url = `${window.location.origin}${window.location.pathname}?${buildSearch(view)}`;
-  window.history.replaceState(null, "", `${window.location.pathname}?${buildSearch(view)}`);
-  await navigator.clipboard.writeText(url);
+  const url = `https://cool1990.github.io/fed-policy-explorer/?${buildSearch(view)}`;
+  window.history.replaceState(null, "", `#${buildSearch(view)}`);
+  try { await navigator.clipboard.writeText(url); } catch { window.prompt("复制线上研究视图链接",url); return; }
   setCopied(true);
   window.setTimeout(() => setCopied(false), 1500);
 }

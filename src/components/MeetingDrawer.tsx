@@ -9,16 +9,6 @@ import { highlightForTab, paragraphHighlighted, presentedSummary, styledSummaryF
 
 const MeetingReleases = lazy(() => import("./ReleaseTable").then(m => ({ default: m.MeetingReleases })));
 
-export interface MacroRow {
-  name: string;
-  current: string;
-  previous: string;
-  change: string;
-  period: string;
-  observedOn: string | null;
-  frequency: string;
-}
-
 interface Props {
   meeting: Meeting | null;
   event: PolicyEvent | null;
@@ -31,7 +21,7 @@ interface Props {
   highlight: SourceHighlight | null;
   onHighlight: (doc: string, paragraph: number | null, quote: string, paragraphEnd?: number | null) => void;
   onBackToSummary: () => void;
-  macro: MacroRow[];
+
   canPrev: boolean;
   canNext: boolean;
   onClose: () => void;
@@ -47,11 +37,13 @@ interface Props {
   onNextTurn: () => void;
 }
 
+import {statementParagraphs} from "../lib/statementDiff"
+import {StatementDiff} from "./StatementDiff"
 const TABS: Array<{ id: DocTab; label: string }> = [
-  { id: "summary", label: "总结" },
-  { id: "statement", label: "声明" },
+  { id: "summary", label: "决议总结" },
+  { id: "statement", label: "声明变动" },
   { id: "minutes", label: "纪要" },
-  { id: "other", label: "其他" },
+  { id: "other", label: "记者会及其他" },
 ];
 
 export function MeetingDrawer(props: Props) {
@@ -131,9 +123,6 @@ export function MeetingDrawer(props: Props) {
         )}
         {meeting && (
           <>
-            {meeting.kind !== "cancelled" && <Suspense fallback={<p>正在读取会议时点数据…</p>}>
-              <MeetingReleases key={meeting.id} meeting={meeting} />
-            </Suspense>}
             <p className="kicker">{meeting.start === meeting.end ? meeting.end : `${meeting.start} 至 ${meeting.end}`} · {kindLabel(meeting.kind)}</p>
             {props.tab !== "summary" && <h2>{decisionSentence(meeting.decision, meeting.delta_bp, meeting.before, meeting.after, meeting.decision_status)}</h2>}
             <div className="tabs" role="tablist">
@@ -151,25 +140,17 @@ export function MeetingDrawer(props: Props) {
                 : <Summary brief={props.brief} onHighlight={props.onHighlight} />
             )}
             {props.tab === "statement" && (
-              <Statement document={props.document} meeting={meeting} highlight={statementHighlight} />
+              <>
+              {props.previousMeeting && statementParagraphs(props.previousDocument).length>0 && statementParagraphs(sourceDocument).length>0 ?
+              <StatementDiff previousLabel={props.previousMeeting.end} currentLabel={meeting.end} previousParagraphs={statementParagraphs(props.previousDocument)} currentParagraphs={statementParagraphs(sourceDocument)} showChanges/> : <p>缺少可对照的两期声明正文。</p>}
+              <Statement document={sourceDocument} meeting={meeting} highlight={statementHighlight} /></>
             )}
             {props.tab === "minutes" && (
               <Minutes document={props.document} meeting={meeting} highlight={minutesHighlight} linkedId={props.linkedMinutesId} onOpen={props.onOpenMeeting} />
             )}
-            {props.tab === "summary" && !styled && props.macro.length > 0 && (
-              <details>
-                <summary>事后数据对照</summary>
-                <table className="macro">
-                  <thead><tr><th>指标</th><th>本次</th><th>上次</th><th>变化</th><th>观测期</th></tr></thead>
-                  <tbody>
-                    {props.macro.map((row) => (
-                      <tr key={row.name}><td>{row.name}</td><td>{row.current}</td><td>{row.previous}</td><td>{row.change}</td><td>{row.period}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="meta-line">本表使用最新修订值，会前读数见上方会议时点表。</p>
-              </details>
-            )}
+            {props.tab === "summary" && meeting.kind !== "cancelled" && <Suspense fallback={<p>正在读取会议时点数据…</p>}>
+              <MeetingReleases key={meeting.id} meeting={meeting} />
+            </Suspense>}
             {props.tab === "other" && <Others meeting={meeting} />}
           </>
         )}
@@ -283,7 +264,7 @@ function Others({ meeting }: { meeting: Meeting }) {
     <ul className="doc-links">
       {docs.map((item) => (
         <li key={item.url + item.type}>
-          <a href={item.url} target="_blank" rel="noreferrer">{docLabel(item.type)}</a>
+          <a href={item.url} target="_blank" rel="noreferrer">{item.type==="press_conference"?"记者会 · 官方视频与文字资料 ↗":docLabel(item.type)}</a>
           <span>{item.release_date || ""} {item.source}</span>
         </li>
       ))}

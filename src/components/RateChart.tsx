@@ -50,7 +50,7 @@ interface Props {
   onReset: () => void;
 }
 
-const NAVY = "#163a5f";
+const NAVY = "#00786e";
 
 export function RateChart(props: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -407,7 +407,7 @@ function buildOption(props: Props, width: number, hostHeight: number): echarts.E
   }
   if (show("target")) {
     series.push(stepSeries("重建目标", props.target.reconstructed, mainGrid, "#5c6b80", true));
-    series.push(stepSeries("目标利率", props.target.official_point, mainGrid, "#24598a", false));
+    series.push(stepSeries("目标利率", props.target.official_point, mainGrid, "#d68336", false));
   }
   if (show("mid")) series.push(stepSeries("区间中点", props.target.mid, mainGrid, "#9aa6b5", true));
   if (show("effr")) series.push(rateSeries(props, mainGrid));
@@ -543,7 +543,8 @@ function rateSeries(props: Props, grid: number): echarts.SeriesOption {
     smooth: false,
     connectNulls: false,
     data,
-    lineStyle: { width: monthly ? 1.8 : 1.3, color: NAVY },
+    lineStyle: { width: monthly ? 2.3 : 1.6, color: NAVY },
+    areaStyle: {color: new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:"rgba(18,153,138,.23)"},{offset:1,color:"rgba(18,153,138,.01)"}])},
     itemStyle: { color: NAVY },
     z: 3,
   };

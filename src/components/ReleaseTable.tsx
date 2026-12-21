@@ -43,7 +43,7 @@ export function MeetingReleases({ meeting }: {meeting:Meeting}) {
   const before = mode === "before";
   const date = before ? meeting.start : meeting.end;
   return <section className="meeting-releases">
-    <h3>会议时点 · 就业与通胀</h3>
+    <h3>数据对照</h3>
     <select aria-label="会议数据截止口径" value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="before">开会前 · 不含 {meeting.start} 当天</option>
       <option value="end">会议结束日 · 含 {meeting.end} 全天</option>

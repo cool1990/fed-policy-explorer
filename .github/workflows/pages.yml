@@ -68,11 +68,12 @@ jobs:
           if [ "${{ github.event_name }}" = workflow_dispatch ] || [ "$(date -u +%H)" -lt 4 ]; then
             python3 scripts/import_vintages.py --refresh
           fi
+      - run: python3 scripts/refresh_monitor.py
       - name: Commit refreshed snapshot
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/data data/snapshot/fred data/config src/lib/vintages.json
+          git add public/data data/snapshot/fred data/config src/lib/vintages.json src/market.json
           if git diff --cached --quiet; then
             echo "no data change"
           else
