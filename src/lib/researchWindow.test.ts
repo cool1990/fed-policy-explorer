@@ -12,7 +12,8 @@ it("does not substitute a later release for a missing historical version", () =>
 it("keeps historical observations before the eligible date and in version order", () => {
   for (const rows of Object.values(archives)) {
     rows.forEach((row, i) => {
-      expect(row.period < row.cutoff.slice(0, 7)).toBe(true);
+      const period = row.period.replace(/Q([1-4])/, (_, q) => String(Number(q)*3).padStart(2,"0"));
+      expect(period < row.cutoff.slice(0, 7)).toBe(true);
       if (i) expect(rows[i-1].cutoff < row.cutoff).toBe(true);
     });
   }
@@ -27,4 +28,10 @@ it("nets reversals, includes the first move and excludes incomplete windows", ()
   expect(cumulative(events,"2024-01-31",6,"2024-04-30")).toBeNull();
   events[0].delta_bp = null;
   expect(cumulative(events,"2024-01-31",3,"2024-04-30")).toBeNull();
+});
+
+it("compares monthly CPI and quarterly PCE without mixing their frequencies", () => {
+  expect(vintageAt(archives.cpi, "2024-09-18")).toMatchObject({period:"2024-07", value:3.21});
+  expect(vintageAt(archives.quarterPce, "2024-09-18")).toMatchObject({period:"2024-Q2", value:2.68});
+  expect(vintageAt(archives.cpi, "1990-01-01")).toBeUndefined();
 });
