@@ -204,7 +204,11 @@ export function RateChart(props: Props) {
     window.setTimeout(() => {
       suppress.current = false;
     }, 0);
-  }, [props, settle, plotSize]);
+  }, [settle, plotSize, props.effr, props.daily, props.rateFreq, props.monthlyEnd,
+    props.target, props.recessions, props.chairs, props.showChairs, props.turns,
+    props.meetings, props.actions, props.indicators, props.collapsed, props.from,
+    props.to, props.fullFrom, props.fullTo, props.layers, props.selectedDate,
+    props.measuring, props.yZero]);
 
   const subs = props.indicators.filter((item) => item.axis === "sub");
   const frame = chartFrame({
@@ -713,8 +717,8 @@ function tooltip(params: unknown, props: Props): string {
       const month = monthReading(indexPoints(props.effr), date);
       lines.push(month && month.value !== null ? `全月平均 ${formatNumber(month.value, 2)}%` : "该月暂无官方月均");
     } else {
-      const daily = props.daily.find((point) => point[0] === date);
-      lines.push(daily && daily[1] !== null ? `有效利率 ${formatNumber(daily[1], 2)}%（当日）` : "当日无观测");
+      const daily = observation(props.daily, "daily", date);
+      lines.push(daily && daily.value !== null ? `有效利率 ${formatNumber(daily.value, 2)}%（当日）` : "当日无观测");
     }
   }
   if (props.layers.includes("target") || props.layers.includes("band")) {

@@ -1,4 +1,14 @@
-export async function loadJson<T>(url: string): Promise<T> {
+const pending = new Map<string, Promise<unknown>>();
+
+export function loadJson<T>(url: string): Promise<T> {
+  const current = pending.get(url);
+  if (current) return current as Promise<T>;
+  const task = readJson<T>(url).finally(() => pending.delete(url));
+  pending.set(url, task);
+  return task;
+}
+
+async function readJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { cache: "no-cache" });
   if (!response.ok) {
     throw new Error(`读取失败 ${response.status}`);

@@ -1,3 +1,4 @@
+import localCatalog from "../data/config/indicators.json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ECharts } from "echarts";
 import { LatestMeeting } from "./components/LatestMeeting";
@@ -8,7 +9,7 @@ import { decisionSentence, formatNumber } from "./lib/format";
 import { loadJson } from "./lib/load";
 import { addMonthsIso, addYears } from "./lib/time";
 import { buildSearch, formatMetricToken, parseMetricToken, parseView } from "./lib/urlState";
-import { indexPoints, levelOn, monthReading, onOrBefore } from "./lib/lookup";
+import { freshness, indexPoints, levelOn, monthReading, onOrBefore } from "./lib/lookup";
 import { buildPlotLayers, formatEventFlags, parseEventFlags } from "./lib/eventFlags";
 import { briefMarkdown, buildBrief } from "./lib/brief";
 import { presentedSummary, styledSummaryMarkdown, type SourceHighlight } from "./lib/styledSummary";
@@ -34,6 +35,8 @@ import type {
   ViewState,
 } from "./types";
 
+const EXTRA_KEYS = ["events", "meetings", "recessions", "chairs"] as const;
+const EXTRA_NAMES = { events: "政策事件", meetings: "会议", recessions: "衰退区间", chairs: "主席任期" };
 const DEFAULT_LAYERS = ["effr", "target", "band", "recession"];
 const MENU_METRICS = [
   ["pce_core_yoy", "核心 PCE 同比"], ["cpi_core_yoy", "核心 CPI 同比"],
@@ -79,22 +82,34 @@ export function App() {
   const dragRef = useRef({ active: false, timer: 0 });
   viewRef.current = view;
 
+  const [catalogFallback, setCatalogFallback] = useState(false);
+  const [extras, setExtras] = useState<Record<string, string>>({});
+  const loadExtra = useCallback((key: "chairs" | "events" | "meetings" | "recessions") => {
+    setExtras(old => ({ ...old, [key]: "加载中" }));
+    void loadJson<Bundle[typeof key]>(`${import.meta.env.BASE_URL}data/${key}.json`).then(data => {
+      if (!Array.isArray(data)) throw new Error("格式异常");
+      setBundle(old => old && ({ ...old, [key]: data }));
+      setExtras(old => ({ ...old, [key]: "" }));
+    }).catch(() => setExtras(old => ({ ...old, [key]: "加载失败" })));
+  }, []);
+
   const reload = useCallback(async () => {
     setLoading(true);
+    setCatalogFallback(false);
     setError(null);
     try {
       const base = import.meta.env.BASE_URL;
-      const [meta, dff, target, events, meetings, recessions, chairs, catalog] = await Promise.all([
+      const [meta, dff, target, catalog] = await Promise.all([
         loadJson<Bundle["meta"]>(`${base}data/meta.json?v=history2`),
         loadJson<{ points: Bundle["dff"] }>(`${base}data/dff.json`),
         loadJson<Bundle["target"]>(`${base}data/target.json`),
-        loadJson<Bundle["events"]>(`${base}data/events.json`),
-        loadJson<Bundle["meetings"]>(`${base}data/meetings.json`),
-        loadJson<Bundle["recessions"]>(`${base}data/recessions.json`),
-        loadJson<Bundle["chairs"]>(`${base}data/chairs.json`),
-        loadJson<Bundle["catalog"]>(`${base}data/indicators.json?v=history2`),
+        loadJson<Bundle["catalog"]>(`${base}data/indicators.json?v=history2`)
+          .catch(() => {
+            setCatalogFallback(true);
+            return localCatalog as Bundle["catalog"];
+          }),
       ]);
-      const next: Bundle = { meta, dff: dff.points, target, events, meetings, recessions, chairs, catalog };
+      const next: Bundle = { meta, dff: dff.points, target, events: [], meetings: [], recessions: [], chairs: [], catalog };
       setBundle(next);
       void loadJson<FomcCalendar>(`${base}data/fomc-calendar.json`).then(setCalendar).catch(() => setCalendar(null));
       const domain = domainOf(next, null);
@@ -115,12 +130,13 @@ export function App() {
       fallbackRef.current = fallback;
       setView(sanitize(parseView(window.location.search, fallback), catalog));
       void loadFed(base, setFed, setFedError);
+      for (const key of EXTRA_KEYS) loadExtra(key);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "数据读取失败");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadExtra]);
 
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => { setTemplates(loadTemplates()); }, []);
@@ -139,10 +155,10 @@ export function App() {
   }, [bundle]);
 
   const wantedIds = useMemo(() => {
-    const ids = new Set<string>(MACRO_IDS);
+    const ids = new Set<string>(view?.meeting ? MACRO_IDS : []);
     for (const token of view?.metrics || []) ids.add(parseMetricToken(token).id);
     return [...ids];
-  }, [view?.metrics]);
+  }, [view?.metrics, view?.meeting]);
 
   useEffect(() => {
     if (!bundle) return;
@@ -156,7 +172,7 @@ export function App() {
         .then((payload) => setSeries((current) => ({ ...current, [id]: { ...config, ...payload } })))
         .catch(() => setSeries((current) => ({ ...current, [id]: { error: "加载失败" } })));
     }
-  }, [bundle, wantedIds, series]);
+  }, [bundle?.catalog, wantedIds, series]);
 
   const commit = useCallback((next: ViewState, mode: "push" | "replace" = "push") => {
     const previous = viewRef.current;
@@ -261,7 +277,7 @@ export function App() {
         .catch(() => { if (!cancelled) setLatestPreviousDoc(null); });
     }
     return () => { cancelled = true; };
-  }, [bundle]);
+  }, [bundle?.meetings]);
 
   useEffect(() => {
     if (!bundle || !view?.meeting) {
@@ -307,6 +323,19 @@ export function App() {
     return () => { cancelled = true; };
   }, [bundle, view?.metrics, raw, rawErrors]);
 
+  const indicators = useMemo(() => (view?.metrics || []).flatMap((token) => {
+    const ref = parseMetricToken(token);
+    const item = series[ref.id];
+    if (!item || "error" in item) return [];
+    const transform = ref.transform || item.transform;
+    if (needsRaw(transform, item.transform) && !raw[item.series]) return [];
+    const unit = transform === "bp" ? "bp" : transform === "pp" ? "百分点" : item.unit;
+    const name = transform === item.transform ? item.name : item.series + " · " + transformLabel(transform);
+    return [{ ...item, name, transform, unit, axis: ref.axis, points: applyTransform(item, transform, raw), unitLabel: unit }];
+  }), [view?.metrics, series, raw]);
+  const plot = useMemo(() => buildPlotLayers(bundle?.events || [], bundle?.meetings || [],
+    parseEventFlags(view?.events || "off", "both")), [bundle?.events, bundle?.meetings, view?.events]);
+
   if (loading) return <p className="status">正在读取本地数据…</p>;
   if (error || !bundle || !view) {
     return (
@@ -319,16 +348,6 @@ export function App() {
   const showMonthly = view.rateFreq === "monthly" && monthlyReady;
   const effr = showMonthly && fed ? fed.points : bundle.dff;
   const monthlyEnd = fed?.observation_end ? fed.observation_end.slice(0, 7) : null;
-  const indicators = view.metrics.flatMap((token) => {
-    const ref = parseMetricToken(token);
-    const item = series[ref.id];
-    if (!item || "error" in item) return [];
-    const transform = ref.transform || item.transform;
-    if (needsRaw(transform, item.transform) && !raw[item.series]) return [];
-    const unit = transform === "bp" ? "bp" : transform === "pp" ? "百分点" : item.unit;
-    const name = transform === item.transform ? item.name : item.series + " · " + transformLabel(transform);
-    return [{ ...item, name, transform, unit, axis: ref.axis, points: applyTransform(item, transform, raw), unitLabel: unit }];
-  });
   const exportReady = indicators.length === view.metrics.length &&
     (view.rateFreq === "daily" || monthlyReady || Boolean(fedError));
   const failed = view.metrics.filter((token) => {
@@ -340,7 +359,7 @@ export function App() {
   const selectedEvent = view.event ? bundle.events.find((item) => item.id === view.event) || null : null;
   const selectedDate = selectedMeeting?.end || selectedEvent?.date || null;
   const flags = parseEventFlags(view.events, "both");
-  const plot = buildPlotLayers(bundle.events, bundle.meetings, flags);
+
   const listedMeetings = bundle.meetings.map((meeting) => fillHold(meeting, bundle.target));
   const visibleMeetings = bundle.meetings.filter((meeting) => meeting.end >= view.from && meeting.start <= view.to && meeting.kind !== "cancelled");
   const meetingIndex = visibleMeetings.findIndex((meeting) => meeting.id === view.meeting);
@@ -391,6 +410,12 @@ export function App() {
           <button type="button" onClick={() => void copyLink(view, setCopied)} data-testid="copy-link">{copied ? "已复制" : "分享"}</button>
         </div>
       </header>
+      {catalogFallback && <p className="status">指标目录加载失败，已使用内置目录。</p>}
+      {EXTRA_KEYS.map(key => extras[key] && (
+        <span className="status" key={key}>{EXTRA_NAMES[key]}{extras[key]}
+          {extras[key] === "加载失败" && <button type="button" onClick={() => loadExtra(key)}>重试</button>}
+        </span>
+      ))}
       {view.rateFreq === "monthly" && !monthlyReady && !fedError && <p className="status">正在加载月均数据…</p>}
       {view.rateFreq === "monthly" && !monthlyReady && fedError && (
         <p className="status" data-testid="fed-fallback">
@@ -494,7 +519,7 @@ export function App() {
             <button type="button" aria-pressed={view.chairs} onClick={() => commit({ ...view, chairs: !view.chairs })}>主席</button>
           </div>
           <button type="button" aria-pressed={measuring} data-testid="measure-toggle" onClick={() => { setMeasuring((value) => !value); if (measuring) return; setMeasureEnds([]); }}>{measuring ? "结束测量" : "测量"}</button>
-          <button type="button" disabled={!chart || !exportReady} onClick={() => downloadPng(chart, { ...view, rateFreq: showMonthly ? "monthly" : "daily" }, monthlyEnd, bundle.meta.as_of)}>导出 PNG</button>
+          <button type="button" disabled={!chart || !exportReady || Object.values(extras).includes("加载中")} onClick={() => downloadPng(chart, { ...view, rateFreq: showMonthly ? "monthly" : "daily" }, monthlyEnd, bundle.meta.as_of)}>导出 PNG</button>
           <button type="button" disabled={!exportReady} onClick={() => downloadText("view.csv", csvFor(view, effr, showMonthly, indicators))}>导出 CSV</button>
           <button type="button" onClick={() => {
             if (!selectedMeeting) return;
@@ -509,11 +534,15 @@ export function App() {
             const ref = parseMetricToken(token);
             const config = bundle.catalog.find((item) => item.id === ref.id);
             const name = config?.name || ref.id;
+            const indicator = indicators.find(item => item.id === ref.id);
             return (
               <span key={token} className="chip">
                 <button type="button" onClick={() => moveMetric(view, index, -1, commit)} aria-label={`上移${name}`}>↑</button>
                 <button type="button" onClick={() => moveMetric(view, index, 1, commit)} aria-label={`下移${name}`}>↓</button>
                 {name}
+                {indicator && <small title="最新非空观测期。日、周、月度数据分别超过 7、21、95 天未更新时提示可能滞后">
+                  {freshness(indicator.points, indicator.frequency, new Date().toISOString().slice(0, 10))}
+                </small>}
                 <select aria-label={`${name}位置`} value={ref.axis} onChange={(event) => placeMetric(view, index, event.target.value as MetricAxis, bundle, commit, setNotice)}>
                   <option value="sub">副图</option>
                   <option value="main">主图同轴</option>
@@ -564,7 +593,7 @@ export function App() {
         meetings={plot.meetings}
         actions={plot.actions}
         indicators={indicators}
-        collapsed={[]}
+        collapsed={view.collapsed}
         from={view.from}
         to={view.to}
         fullFrom={domain.from}
