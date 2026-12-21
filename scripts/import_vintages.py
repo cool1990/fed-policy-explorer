@@ -1,128 +1,82 @@
-"""Import Philadelphia Fed RTDSM from four local workbooks or --refresh."""
-import tempfile
-import math
-import subprocess
-from html import unescape
-
+"""ALFRED monthly series, one reading per actual vintage. Run --refresh or pass a ZIP directory."""
+import csv
+import io
 import json
 import re
+import subprocess
 import sys
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from urllib.parse import urlencode
 from zipfile import ZipFile
-from xml.etree import ElementTree as ET
+
+SERIES = {"payems_diff": "PAYEMS", "unrate": "UNRATE", "cpi": "CPILFESL", "pce": "PCEPILFE"}
+DEST = Path("src/lib/vintages.json")
 
 
-FILES = {
-    "payems_diff": ("employ", "employMvMd.xlsx"),
-    "unrate": ("ruc", "rucQvMd.xlsx"),
-    "cpi": ("pcpix", "pcpixMvMd.xlsx"),
-    "quarterPce": ("pconx", "pconxMvQd.xlsx"),
-}
+def download(code):
+    url = "https://alfred.stlouisfed.org/series/downloaddata?seid=" + code
+    cmd = ["curl", "-fsSL", "--proto", "=https", "--max-time", "120", "--retry", "2", url]
+    html = subprocess.check_output(cmd).decode()
+    dates = re.findall(r'option value="(\d{4}-\d\d-\d\d)"', html)
+    end = re.search(r'id="form_obs_end_date"[^>]*value="([^"]+)', html)[1]
+    if not dates:
+        raise ValueError("Missing vintage dates")
+    body = urlencode({"form[units]": "lin", "form[obs_start_date]": "1952-01-01"
+                      if code in ("UNRATE", "PAYEMS") else "1960-01-01",
+                      "form[obs_end_date]": end, "form[file_type]": "2", "form[file_format]": "csv",
+                      "form[download_data]": "", "form[selected_vintage_dates][]": dates}, doseq=True)
+    payload = subprocess.check_output(cmd + ["--data-binary", "@-"], input=body.encode())
+    result = extract(io.BytesIO(payload), code)
+    if result[-1]["cutoff"] != dates[-1]:
+        raise ValueError("Incomplete download")
+    return result
 
 
-def extract(path, key):
-    with ZipFile(path) as book:
-        strings = []
-        if "xl/sharedStrings.xml" in book.namelist():
-            strings = ["".join(n.itertext()) for n in ET.fromstring(book.read("xl/sharedStrings.xml"))]
-        rows = []
-        for _, row in ET.iterparse(book.open("xl/worksheets/sheet1.xml")):
-            if not row.tag.endswith("}row"):
+def extract(source, code):
+    result = []
+    with ZipFile(source) as z:
+        for name in z.namelist():
+            if not name.endswith(".csv"):
                 continue
-            cells = {}
-            for cell in row:
-                col = re.match("[A-Z]+", cell.get("r")).group()
-                v = cell.findtext("{*}v")
-                if cell.get("t") == "s":
-                    v = strings[int(v)]
-                if cell.get("t") == "inlineStr":
-                    v = "".join(cell.itertext())
-                cells[col] = v
-            rows.append(cells)
-            row.clear()
-    out = []
-    for col, title in rows[0].items():
-        if col == "A":
-            continue
-        yy, period = map(int, re.search(r"(\d\d)[MQ](\d+)$", title).groups())
-        year = 1900 + yy if yy >= 64 else 2000 + yy
-        month = period if key != "unrate" else period * 3
-        cutoff = f"{year + month // 12:04}-{month % 12 + 1:02}-01"
-        for i in range(len(rows)-1, 1, -1):
-            try:
-                value = float(rows[i][col])
-                if key == "payems_diff":
-                    value -= float(rows[i-1][col])
-                elif key in ("cpi", "quarterPce"):
-                    lag = 12 if key == "cpi" else 4
-                    if i <= lag:
-                        continue
-                    year_obs, part = rows[i]["A"].split(":")
-                    if rows[i-lag]["A"] != f"{int(year_obs)-1}:{part}":
-                        raise RuntimeError("Nonconsecutive periods")
-                    value = round((value / float(rows[i-lag][col]) - 1) * 100, 2)
-            except (KeyError, ValueError, TypeError):
-                continue
-            obs = rows[i]["A"].replace(":", "-")
-            if not math.isfinite(value):
-                raise ValueError(title)
-            if obs >= cutoff[:7] and key != "quarterPce":
-                raise ValueError(title)
-            out.append(dict(cutoff=cutoff, period=obs, value=value))
-            break
-    if not out:
-        raise ValueError("Empty vintage archive")
-    if key == "quarterPce":
-        # Compare historical quarterly YoY only with the same quarter in the newest column.
-        latest = {}
-        for i in range(5, len(rows)):
-            try:
-                latest[rows[i]["A"].replace(":", "-")] = round(
-                    (float(rows[i][col]) / float(rows[i-4][col]) - 1) * 100, 2)
-            except (ValueError, TypeError, KeyError):
-                continue
-        for entry in out:
-            entry["latest"] = latest.get(entry["period"])
-    return out
-
-
-def download(folder, page, name):
-    base = "https://www.philadelphiafed.org"
-    def fetch(url):
-        return subprocess.check_output(["curl", "--fail", "--silent", "--show-error",
-                                        "--location", "--proto", "=https", "--max-time", "60", url])
-
-    html = fetch(f"{base}/surveys-and-data/real-time-data-research/{page}").decode()
-    link = next(unescape(url) for url in re.findall(r'href="([^"]+)"', html)
-                if url.split("?")[0].lower().endswith("/"+name.lower()) and url.startswith("/-/media/"))
-    path = Path(folder) / name
-    path.write_bytes(fetch(base + link))
-    return path
-
-
-def main(args):
-    dest = Path("src/lib/vintages.json")
-    data = json.loads(dest.read_text())
-    refresh = args == ["--refresh"]
-    if not refresh and len(args) != len(FILES):
-        raise ValueError("Expected --refresh or employ, ruc, pcpix and pconx workbook paths")
-    with tempfile.TemporaryDirectory() as folder:
-        for i, (key, source) in enumerate(FILES.items()):
-            try:
-                result = extract(download(folder, *source) if refresh else args[i], key)
-                previous = data.get(key, [])
-                if not {r["cutoff"] for r in previous}.issubset(r["cutoff"] for r in result):
-                    raise ValueError("Archive truncated")
-                if any(a["cutoff"] >= b["cutoff"] for a, b in zip(result, result[1:])):
-                    raise ValueError("Non-increasing vintages")
-                data[key] = result
-                print(key, len(result), result[-1])
-            except Exception as error:
-                if not refresh or not data.get(key):
-                    raise
-                print(f"::warning::Retained {key} archive: {error}")
-    dest.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False)+"\n")
+            rows = list(csv.reader(io.StringIO(z.read(name).decode("utf-8-sig"))))
+            for j, title in enumerate(rows[0][1:], 1):
+                stamp = re.fullmatch(code + r"_(\d{8})", title)[1]
+                release = date.fromisoformat(stamp)
+                values = {row[0][:7]: Decimal(row[j]) for row in rows[1:] if row[j] not in ("", ".")}
+                period = max(values)
+                year, month = map(int, period.split("-"))
+                if date(year, month, 1) > release:
+                    raise ValueError("Future observation")
+                value = values[period]
+                if code == "PAYEMS":
+                    prior = f"{year - (month == 1):04}-{(month - 2) % 12 + 1:02}"
+                    value = value - values[prior] if prior in values else None
+                elif code != "UNRATE":
+                    prior = f"{year - 1:04}-{month:02}"
+                    value = ((value / values[prior] - 1) * 100).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP) if values.get(prior) else None
+                result.append(dict(cutoff=release.isoformat(), period=period,
+                                   value=float(value) if value is not None else None))
+    result.sort(key=lambda r: r["cutoff"])
+    if not result or len({r["cutoff"] for r in result}) != len(result):
+        raise ValueError("Empty or duplicated archive")
+    return result
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    arg = sys.argv[1]
+    data = json.loads(DEST.read_text()) if arg == "--refresh" else {}
+    for key, code in SERIES.items():
+        try:
+            rows = download(code) if arg == "--refresh" else extract(Path(arg) / (code + ".zip"), code)
+            if not {r["cutoff"] for r in data.get(key, [])}.issubset(r["cutoff"] for r in rows):
+                raise ValueError("Archive truncated")
+            data[key] = rows
+            print(code, len(rows), rows[0], rows[-1])
+        except Exception as error:
+            if not data.get(key):
+                raise
+            print(f"::warning::Retained {code}: {error}")
+    DEST.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False)+chr(10))

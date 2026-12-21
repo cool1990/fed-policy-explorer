@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { useEffect, useRef } from "react";
 import type { DocTab, Meeting, MeetingDocument, PolicyEvent } from "../types";
 import { decisionSentence, decisionText, docLabel, formatLevel, kindLabel } from "../lib/format";
@@ -5,6 +6,8 @@ import type { MeetingBrief } from "../lib/brief";
 import { assessText } from "../lib/brief";
 import { StyledSummary } from "./StyledSummary";
 import { highlightForTab, paragraphHighlighted, presentedSummary, styledSummaryFor, type SourceHighlight } from "../lib/styledSummary";
+
+const MeetingReleases = lazy(() => import("./ReleaseTable").then(m => ({ default: m.MeetingReleases })));
 
 export interface MacroRow {
   name: string;
@@ -128,6 +131,9 @@ export function MeetingDrawer(props: Props) {
         )}
         {meeting && (
           <>
+            {meeting.kind !== "cancelled" && <Suspense fallback={<p>正在读取会议时点数据…</p>}>
+              <MeetingReleases key={meeting.id} meeting={meeting} />
+            </Suspense>}
             <p className="kicker">{meeting.start === meeting.end ? meeting.end : `${meeting.start} 至 ${meeting.end}`} · {kindLabel(meeting.kind)}</p>
             {props.tab !== "summary" && <h2>{decisionSentence(meeting.decision, meeting.delta_bp, meeting.before, meeting.after, meeting.decision_status)}</h2>}
             <div className="tabs" role="tablist">
@@ -161,7 +167,7 @@ export function MeetingDrawer(props: Props) {
                     ))}
                   </tbody>
                 </table>
-                <p className="meta-line">没有可核验的发布日期和历史版本，因此放在事后数据对照，标为最新修订，不标会前已知。</p>
+                <p className="meta-line">本表使用最新修订值，会前读数见上方会议时点表。</p>
               </details>
             )}
             {props.tab === "other" && <Others meeting={meeting} />}

@@ -1,8 +1,8 @@
 import type { PolicyEvent } from "../types";
 import { addMonthsIso } from "./time";
 
-export function vintageAt(rows: {cutoff:string; period:string; value:number; latest?:number|null}[], date:string) {
-  return rows.filter(row => row.cutoff <= date).at(-1);
+export function vintageAt(rows: {cutoff:string; period:string; value:number|null}[], date:string, before = false) {
+  return rows.filter(row => before ? row.cutoff < date : row.cutoff <= date).at(-1);
 }
 
 export function cumulative(events: PolicyEvent[], start:string, months:number, end:string) {

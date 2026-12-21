@@ -78,8 +78,8 @@ export function StyledSummary({ summary, document, meeting, previousMeeting, pre
           {!summary.reasons.judgment && sources.length === 0 ? <p className="macro-note">暂无已核验的决策理由。</p> : null}
         </ReasonBody>
       </section>
-      <section className="split" data-testid="summary-macro">
-        <h3>会前宏观数据</h3>
+      {summary.macro.rows.some(row => row.current) && <section className="split" data-testid="summary-macro">
+        <h3>原摘要数据 · 决策日口径</h3>
         <p className="macro-note">{summary.macro.subtitle}</p>
         <table className="pre-macro">
           <thead>
@@ -110,7 +110,7 @@ export function StyledSummary({ summary, document, meeting, previousMeeting, pre
             ))}
           </tbody>
         </table>
-      </section>
+      </section>}
     </article>
   );
 }
