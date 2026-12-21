@@ -18,8 +18,10 @@ import { buildMacroComparisons } from "./lib/macroComparison";
 import { CyclePanel } from "./components/CyclePanel";
 import { buildCycles, buildPolicyStages, cycleWindow, type PolicyStage } from "./lib/cycles";
 import { measureSpan } from "./lib/measure";
-import { allowedTransforms, levelChange, percentChange, trailingMean, transformLabel } from "./lib/transforms";
-import { observationsInWindow, toCsv } from "./lib/exportData";
+import { allowedTransforms, transformLabel } from "./lib/transforms";
+import { csvFor, downloadText, downloadPng } from "./lib/downloads";
+import { applyTransform, needsRaw } from "./lib/metricValues";
+import { lazy, Suspense } from "react";
 import { isIsoDate } from "./lib/urlState";
 import { PRESET_TEMPLATES, applyTemplate, loadTemplates, type ResearchTemplate } from "./lib/templates";
 import type {
@@ -38,6 +40,7 @@ import type {
 const EXTRA_KEYS = ["events", "meetings", "recessions", "chairs"] as const;
 const EXTRA_NAMES = { events: "政策事件", meetings: "会议", recessions: "衰退区间", chairs: "主席任期" };
 const DEFAULT_LAYERS = ["effr", "target", "band", "recession"];
+const Research = lazy(() => import("./components/Research"));
 const MENU_METRICS = [
   ["pce_core_yoy", "核心 PCE 同比"], ["cpi_core_yoy", "核心 CPI 同比"],
   ["payems_diff", "新增非农人数"], ["unrate", "失业率"], ["dgs10", "10 年期美债"],
@@ -83,6 +86,7 @@ export function App() {
   viewRef.current = view;
 
   const [catalogFallback, setCatalogFallback] = useState(false);
+  const [research, setResearch] = useState(false);
   const [extras, setExtras] = useState<Record<string, string>>({});
   const loadExtra = useCallback((key: "chairs" | "events" | "meetings" | "recessions") => {
     setExtras(old => ({ ...old, [key]: "加载中" }));
@@ -423,6 +427,12 @@ export function App() {
           <button type="button" onClick={() => void loadFed(import.meta.env.BASE_URL, setFed, setFedError)}>重试</button>
         </p>
       )}
+      <details className="research" onToggle={e => setResearch(e.currentTarget.open)}>
+        <summary>政策周期对比 · 历史数据版本</summary>
+        {research && <Suspense fallback={<p>正在加载研究面板…</p>}>
+          <Research bundle={bundle} cycles={cycles} initialDate={selectedDate || view.to} />
+        </Suspense>}
+      </details>
       <LatestMeeting
         meetings={bundle.meetings}
         chairs={bundle.chairs}
@@ -886,25 +896,6 @@ function placeMetric(view: ViewState, index: number, axis: MetricAxis, bundle: B
   commit({ ...view, metrics: next });
 }
 
-function needsRaw(transform: string, base: string) {
-  return transform !== base && ["yoy", "mom", "ann3", "ann6", "diff", "diff_ma3", "level"].includes(transform);
-}
-
-function applyTransform(item: IndicatorSeries, transform: string, raw: Record<string, [string, number | null][]>): [string, number | null][] {
-  if (!transform || transform === item.transform) return item.points;
-  const source = raw[item.series];
-  if (transform === "yoy" && source) return percentChange(source, 12, false);
-  if (transform === "mom" && source) return percentChange(source, 1, false);
-  if (transform === "ann3" && source) return percentChange(source, 3, true);
-  if (transform === "ann6" && source) return percentChange(source, 6, true);
-  if (transform === "diff" && source) return levelChange(source, 1);
-  if (transform === "diff_ma3" && source) return trailingMean(levelChange(source, 1), 3);
-  if (transform === "level" && source) return source;
-  if (transform === "pp") return levelChange(item.points, 1);
-  if (transform === "bp") return levelChange(item.points, 100);
-  return item.points;
-}
-
 function macroRows(meeting: Meeting, meetings: Meeting[], series: Record<string, IndicatorSeries | { error: string }>): MacroRow[] {
   return buildMacroComparisons(meeting, meetings, series, MACRO_IDS).map((row) => ({
     name: row.name,
@@ -939,26 +930,6 @@ function fillHold(meeting: Meeting, target: TargetPayload): Meeting {
   return { ...meeting, before: meeting.before || shaped, after: meeting.after || shaped };
 }
 
-function csvFor(view: ViewState, effr: [string, number | null][], monthly: boolean, indicators: IndicatorSeries[]): string {
-  const rows = [
-    ...observationsInWindow(effr, view.from, view.to, {
-      seriesId: monthly ? "FEDFUNDS" : "DFF",
-      frequency: monthly ? "monthly" : "business day",
-      unit: "%",
-      source: monthly ? "FRED FEDFUNDS" : "H.15 RIFSPFF_N.B",
-      note: monthly ? "官方月均，不按日复制" : "营业日观测",
-    }),
-    ...indicators.flatMap((item) => observationsInWindow(item.points, view.from, view.to, {
-      seriesId: item.id,
-      frequency: item.frequency,
-      unit: item.unit,
-      source: item.series,
-      note: item.name + " · " + transformLabel(item.transform),
-    })),
-  ];
-  return toCsv(rows);
-}
-
 function dotRange(iso: string): string {
   return iso.replaceAll("-", ".");
 }
@@ -970,42 +941,4 @@ function paddedWindow(start: string, end: string, min: string, max: string): { f
   if (to > max) to = max;
   if (from > to) return { from: min, to: max };
   return { from, to };
-}
-
-function downloadText(filename: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
-function downloadPng(chart: ECharts | null, view: ViewState, monthlyEnd: string | null, asOf: string) {
-  if (!chart) return;
-  const url = chart.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#fff" });
-  const image = new Image();
-  image.onload = () => {
-    const header = 72;
-    const canvas = document.createElement("canvas");
-    canvas.width = image.width;
-    canvas.height = image.height + header * 2;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = "#163a5f";
-    context.font = "28px sans-serif";
-    const freq = view.rateFreq === "monthly" ? "月均" : "日度";
-    context.fillText(`联邦基金有效利率 · ${freq} · ${view.from} 至 ${view.to}`, 24, 40);
-    context.font = "20px sans-serif";
-    context.fillStyle = "#5c6778";
-    context.fillText(`来源 ${view.rateFreq === "monthly" ? "FRED FEDFUNDS" : "H.15 RIFSPFF_N.B"} · 截至 ${view.rateFreq === "monthly" ? monthlyEnd || "暂无" : asOf}`, 24, 72);
-    context.drawImage(image, 0, header * 2);
-    const link = document.createElement("a");
-    link.href = canvas.toDataURL("image/png");
-    link.download = `fed-policy-${view.rateFreq}-${view.from}-${view.to}.png`;
-    link.click();
-  };
-  image.src = url;
 }
