@@ -1,7 +1,7 @@
 import type { PolicyEvent } from "../types";
 import { addMonthsIso } from "./time";
 
-export function vintageAt(rows: {cutoff:string; period:string; value:number}[], date:string) {
+export function vintageAt(rows: {cutoff:string; period:string; value:number; latest?:number|null}[], date:string) {
   return rows.filter(row => row.cutoff <= date).at(-1);
 }
 
