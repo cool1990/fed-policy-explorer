@@ -1,4 +1,4 @@
-import notes from "./notes.json"
+import Officials from "./Officials"
 import {useState,useEffect} from "react"
 import seed from "./market.json"
 import equity from "../public/data/indicators/sp500.json"
@@ -53,10 +53,7 @@ export default function Monitor(){
  return <div key={name}><button className="removeFocus" aria-label={"移除"+name} onClick={()=>save(chosen.filter(n=>n!==name))}>×</button><span>{name}</span><b>{v.toLocaleString("en-US",{minimumFractionDigits:future?3:unit==="%"?2:0,maximumFractionDigits:3})}{unit==="%"?"%":""}</b>{plot(seq,i===0?"#fff":"#92ecd1")}<small>{diff===null?"首笔":unit==="%"?change(diff*100)+" bp":change(diff)+" "+unit}<br/>{date}</small></div>
  })}</div>
  </section>
- <section><h2>官员发言 <a href="https://www.federalreserve.gov/newsevents/speeches.htm" target="_blank" rel="noreferrer">理事会官网 ↗</a></h2>
- <div className="talks">{feed.sp.map(([date,title,link])=>{
- const [time,name,subject,reason,stance]=(notes as Record<string,string[]>)[link]||[date,title.split(",")[0],title,"新稿尚待核读，请查阅官方全文。","待研判"]
- return <a key={link} href={link} target="_blank" rel="noreferrer"><div><time>{time} 美东</time>　<strong>{name}</strong> <em className={stance==="偏鹰"?"hawk":""}>{stance}</em><div title={title}>{subject} ↗</div><p>{reason}</p></div></a>})}</div><small>美联储官网 · 收录至 {feed.sp[0][0]} · 时间按官网发布，立场为本次发言解读</small></section>
+ <Officials/>
  </div>
  <div className="duo">{groups.map(([title,...items],j)=><section key={title}><h2>{title}<small>近 24 期 · 较上期</small></h2>
  <p className="insight">{j?<>新增非农 {jobs} 千人，{jobs<avg?"低于":jobs>avg?"高于":"等于"}近三个月均值 {avg} 千人。核心 PCE 同比 {last("core_pce",1)[1].toFixed(2)}%。</>:<>NFCI {nf.toFixed(3)}，金融条件{nf<0?"较历史平均宽松":nf>0?"较历史平均偏紧":"接近历史平均"}。高收益债利差 {(last("hy")[1]*100).toFixed(0)} bp。</>}</p>

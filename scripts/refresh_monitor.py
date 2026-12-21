@@ -3,8 +3,6 @@ import datetime as dt
 import json, math, re, subprocess, sys
 from pathlib import Path
 from xml.etree import ElementTree
-from email.utils import parsedate_to_datetime
-from zoneinfo import ZoneInfo
 
 file = Path('src/market.json')
 fed = 'https://www.federalreserve.gov'
@@ -49,15 +47,6 @@ def macro(data):
             charts[k].append(rows)
     data.update(charts=charts,asof=d['asof'])
 
-def speeches(data):
-    rows={r[2]:r for r in data['sp']}
-    for x in ElementTree.fromstring(fetch(fed+'/feeds/speeches.xml')).findall('./channel/item'):
-        link=x.findtext('link','')
-        if re.fullmatch(fed+r'/newsevents/speech/[a-z]+\d{8}[a-z]\.htm',link):
-            stamp=parsedate_to_datetime(x.findtext('pubDate')).astimezone(ZoneInfo('America/New_York'))
-            rows[link]=[stamp.strftime('%Y-%m-%d %H:%M'),x.findtext('title'),link]
-    data['sp']=sorted(rows.values(),reverse=True)[:12]
-
 def minutes(data):
     html=fetch(fed+'/monetarypolicy/fomccalendars.htm').decode()
     path='/monetarypolicy/fomcminutes20261209.htm'
@@ -68,8 +57,8 @@ if __name__=='__main__':
     data=json.loads(file.read_text())
     if '--obsidian' in sys.argv: sync_notes(data)
     else:
-        for fn in (macro,speeches,minutes):
+        for fn in (macro,minutes):
             try: fn(data)
             except Exception as e: print('::warning::Retained',fn.__name__,e)
-    assert data['sp'] and data['hist'] and all(len(r)==4 and all(math.isfinite(v) for v in r[1:]) for r in data['hist'])
+    assert data['hist'] and all(len(r)==4 and all(math.isfinite(v) for v in r[1:]) for r in data['hist'])
     file.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(',',':'))+'\n')
