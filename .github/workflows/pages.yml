@@ -62,7 +62,7 @@ jobs:
             git checkout -- public/data data/snapshot/fred || true
           fi
           python3 scripts/validate_snapshot.py
-      - name: Refresh Philadelphia Fed archives daily or on demand
+      - name: Refresh ALFRED archives daily or on demand
         if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 */4 * * *'
         run: |
           if [ "${{ github.event_name }}" = workflow_dispatch ] || [ "$(date -u +%H)" -lt 4 ]; then
