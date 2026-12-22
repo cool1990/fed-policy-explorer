@@ -8,9 +8,10 @@ def check(ok, label):
 
 def prepare(root):
     manifest = json.loads((root/'package.json').read_bytes())
-    check(manifest['version']==1 and manifest['press_date']=='2026-12-09','unsupported conference or schema')
+    baseline = json.loads(Path('src/conference.json').read_bytes())['date']
+    check(manifest['version']==1 and manifest['press_date']>=baseline,'unsupported conference or schema')
     targets = {k+'.json':Path('src')/('lib' if k in ('summaries','statementTranslations','vintages') else '')/(k+'.json')
-               for k in ('summaries','statementTranslations','vintages','market','notes','officials','press')}
+               for k in ('summaries','statementTranslations','vintages','market','notes','officials','press','conference')}
     targets.update({'history/'+str(p.relative_to('public/data')):p for p in Path('public/data').rglob('*.json')})
     for name in manifest['files']:
         if re.fullmatch(r'history/docs/\d{4}-\d{2}-\d{2}\.json',name):
@@ -30,7 +31,10 @@ def prepare(root):
         if name=='vintages.json':
             for k,rows in old.items():
                 check({r['cutoff'] for r in rows}<={r['cutoff'] for r in new[k]},k)
-        if name=='press.json': check(len(new)>=len(old) and all(len(r)==2 for r in new),name)
+        if name=='press.json':
+            check((manifest['press_date']>baseline or len(new)>=len(old)) and all(len(r)==2 and all(r) for r in new),name)
+        if name=='conference.json':
+            check(new['date']==manifest['press_date'] and new['exchanges'] and new['cuts'][-1]==new['exchanges'][0][0],name)
         if name=='officials.json': check(len(new['items'])>=len(old['items']),name)
         if name=='market.json':
             check(new['labels']==old['labels'] and new['hist'][-1][0]>=old['hist'][-1][0],name)

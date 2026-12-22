@@ -45,5 +45,5 @@ export default function Monitor(){
  const [k,i,label,u="%"]=item.split(":"),s=points(k,+i).slice(-24),[date,v]=s.at(-1)!,delta=v-s.at(-2)![1]
  return <div className="reading" key={item}><div>{label}<small>{date} · {u.trim()||"指数"}</small></div>{plot(s,j?"#5672ae":"#008172")}<strong>{v.toLocaleString("en-US",{maximumFractionDigits:3})}{u==="%"?u:""}</strong><span>{u==="%"?change(delta*100)+" bp":change(delta)}</span></div>
  })}</section>)}</div>
- <p>日期为观测期，各指标发布频率不同。美元指数为存档，其他指标按各自标注日期展示，EFFR 预期按最近导入的报价日展示。同期变化仅供对照，无法单独证明政策因果关系。</p></div>
+ <p>日期为观测期，各指标发布频率不同。美元指数优先使用日线，回退至日报时日期为记录日，未必是收盘日，其他指标按各自标注日期展示，EFFR 预期按最近导入的报价日展示。同期变化仅供对照，无法单独证明政策因果关系。</p></div>
 }
