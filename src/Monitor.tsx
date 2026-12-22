@@ -1,5 +1,5 @@
 import Officials from "./Officials"
-import {useState,useEffect} from "react"
+import {useState} from "react"
 import seed from "./market.json"
 import equity from "../public/data/indicators/sp500.json"
 const url="https://cool1990.github.io/Invest_Dashboard_V2/"
@@ -15,23 +15,7 @@ function plot(data:Point[],color:string){
 function change(n:number){return (n>0?'+':'')+Number(n.toFixed(3))}
 export default function Monitor(){
  const feed=seed
- const [market,setMarket]=useState(seed),[status,setStatus]=useState("正在核对宏观看板")
- useEffect(()=>{
- const refresh=async()=>{
- try{
- const d=await (await fetch(url+"data/macro/dashboard.json",{cache:"no-store",signal:AbortSignal.timeout(12000)})).json()
- if(!(d.asof>=seed.asof))throw Error()
- const charts={...seed.charts}
- for(const k of Object.keys(charts) as (keyof typeof charts)[]){
- const rows=charts[k].map((_,i)=>d.charts[k].series[i].data.filter((p:Point)=>Number.isFinite(p[1])).slice(-62))
- if(rows.some((r,i)=>r.length<2 || d.charts[k].series[i].name!==seed.labels[k][i] || r.at(-1)[0]<charts[k][i].at(-1)![0] || r.some((p:Point,j:number)=>j>0 && p[0]<=r[j-1][0])))throw Error()
- charts[k]=rows as typeof charts[typeof k]
- }
- setMarket({...seed,asof:d.asof,charts});setStatus("宏观看板已同步")
- }catch{setStatus("未连上看板 · 使用内置快照")}
- }
- refresh();const timer=setInterval(refresh,900000);return ()=>clearInterval(timer)
- },[])
+ const market=seed, status="数据快照"
  const data:Record<string,unknown>={...market.charts,sp500:[equity.points.slice(-62)]}
  const points=(k:string,i=0)=>(data[k] as Point[][])[i].filter(p=>Number.isFinite(p[1]))
  const last=(k:string,i=0)=>points(k,i).at(-1)!
@@ -61,5 +45,5 @@ export default function Monitor(){
  const [k,i,label,u="%"]=item.split(":"),s=points(k,+i).slice(-24),[date,v]=s.at(-1)!,delta=v-s.at(-2)![1]
  return <div className="reading" key={item}><div>{label}<small>{date} · {u.trim()||"指数"}</small></div>{plot(s,j?"#5672ae":"#008172")}<strong>{v.toLocaleString("en-US",{maximumFractionDigits:3})}{u==="%"?u:""}</strong><span>{u==="%"?change(delta*100)+" bp":change(delta)}</span></div>
  })}</section>)}</div>
- <p>日期为观测期，各指标发布频率不同。宏观看板每 15 分钟检查更新，标普和官员讲话按站点快照展示，EFFR 预期按最近导入的报价日展示。同期变化仅供对照，无法单独证明政策因果关系。</p></div>
+ <p>日期为观测期，各指标发布频率不同。美元指数为存档，其他指标按各自标注日期展示，EFFR 预期按最近导入的报价日展示。同期变化仅供对照，无法单独证明政策因果关系。</p></div>
 }
