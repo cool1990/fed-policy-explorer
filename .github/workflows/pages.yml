@@ -16,7 +16,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.compare.outputs.needed }}
+    steps:
+      - id: compare
+        run: |
+          needed=true
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            curl --retry 2 -fsSL https://raw.githubusercontent.com/cool1990/Macro-Data-Hub/main/api/v1/fed/package.json -o package.json
+            latest=$(sha256sum package.json | cut -d' ' -f1)
+            deployed=$(curl -fsSL https://cool1990.github.io/fed-policy-explorer/hub.json | jq -r .package_sha256 || true)
+            if [[ "$latest" == "$deployed" ]]; then needed=false; fi
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
   test:
+    needs: changes
+    if: needs.changes.outputs.needed == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +47,12 @@ jobs:
           path: .hub
           persist-credentials: false
           sparse-checkout: api/v1/fed
-      - run: python3 scripts/install_hub.py .hub --fallback
+      - run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            python3 scripts/install_hub.py .hub
+          else
+            python3 scripts/install_hub.py .hub --fallback
+          fi
       - name: Validate snapshot and unit tests
         run: |
           python3 scripts/validate_snapshot.py
