@@ -41,18 +41,12 @@ jobs:
         with:
           python-version: "3.12"
       - uses: actions/checkout@v4
-        continue-on-error: true
         with:
           repository: cool1990/Macro-Data-Hub
           path: .hub
           persist-credentials: false
-          sparse-checkout: api/v1/fed
-      - run: |
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            python3 scripts/install_hub.py .hub
-          else
-            python3 scripts/install_hub.py .hub --fallback
-          fi
+          sparse-checkout: api/v1
+      - run: python3 scripts/install_hub.py .hub
       - name: Validate snapshot and unit tests
         run: |
           python3 scripts/validate_snapshot.py
@@ -65,6 +59,7 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
+      - run: python3 scripts/build_center.py .hub
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:
