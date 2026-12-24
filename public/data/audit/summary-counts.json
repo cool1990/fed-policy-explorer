@@ -4,7 +4,7 @@
     "unverified": 6,
     "partial": 38,
     "source_pending": 10,
-    "complete": 155,
+    "complete": 158,
     "unpublished": 1
   },
   "years": {
@@ -705,8 +705,8 @@
       "verification_failed": 0
     },
     "2023": {
-      "meetings": 6,
-      "complete": 6,
+      "meetings": 8,
+      "complete": 8,
       "partial": 0,
       "excerpt": 0,
       "source_pending": 0,
@@ -715,8 +715,8 @@
       "verification_failed": 0
     },
     "2024": {
-      "meetings": 7,
-      "complete": 7,
+      "meetings": 8,
+      "complete": 8,
       "partial": 0,
       "excerpt": 0,
       "source_pending": 0,

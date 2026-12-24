@@ -140,7 +140,8 @@ describe("styled summary coverage", () => {
       "2020-08-27 notation",
       "2025-08-22 notation",
     ]);
-    expect(policy).toHaveLength(901);
+    expect(policy).toHaveLength(byId.size - 4);
+    expect(policy.map(m => m.id)).toEqual(expect.arrayContaining(["2023-02-01", "2023-11-01", "2024-05-01"]));
     expect(presentedSummary(byId.get("2020-03-19")!, buildBrief(byId.get("2020-03-19")!, { id: "2020-03-19", texts: {} }, { updated: "" }))).toBeNull();
   });
 
