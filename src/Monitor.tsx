@@ -15,7 +15,7 @@ function plot(data:Point[],color:string){
 function change(n:number){return (n>0?'+':'')+Number(n.toFixed(3))}
 export default function Monitor(){
  const feed=seed
- const market=seed, status="数据快照"
+ const market=seed, status="Macro Data Hub · 数据截至"
  const data:Record<string,unknown>={...market.charts,sp500:[equity.points.slice(-62)]}
  const points=(k:string,i=0)=>(data[k] as Point[][])[i].filter(p=>Number.isFinite(p[1]))
  const last=(k:string,i=0)=>points(k,i).at(-1)!
@@ -25,7 +25,7 @@ export default function Monitor(){
  function save(next:string[]){choose(next);try{localStorage.setItem("focus3",JSON.stringify(next))}catch{}}
  const nf=last("nfci")[1],jobs=last("nfp")[1],avg=last("nfp",1)[1]
  return <div className="monitor">
- <div className="sync"><span>{status} · {market.asof}</span><a href="./hub/">数据中心 ↗</a><a href={url+"macro.html"} target="_blank" rel="noreferrer">宏观看板 ↗</a></div>
+ <div className="sync"><span>{status} · {market.asof}</span><a href={url+"macro.html"} target="_blank" rel="noreferrer">宏观看板 ↗</a></div>
  <div className="duo">
  <section className="pathbox"><h2>政策效果 · 关注指标<button onClick={()=>save(defaults)}>恢复默认</button></h2>
  <select aria-label="添加关注指标" value="" onChange={e=>save([...chosen,e.target.value])}><option value="" disabled>＋ 添加指标</option>{all.filter(n=>!chosen.includes(n)).map(n=><option key={n}>{n}</option>)}</select>

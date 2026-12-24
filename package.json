@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "esbuild scripts/write_coverage.ts --bundle --platform=node --outfile=node_modules/.cache/fed-coverage.cjs && node node_modules/.cache/fed-coverage.cjs",
-    "build": "tsc --noEmit --pretty false && vite build",
+    "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "test": "vitest run",
     "typecheck": "tsc --noEmit --pretty false",

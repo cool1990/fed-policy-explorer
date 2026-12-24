@@ -1,0 +1,9 @@
+public/
+data/
+scripts/
+docs/
+tests/
+src/**/*.test.ts
+src/**/*.json
+src/*.json
+src/lib/curated/

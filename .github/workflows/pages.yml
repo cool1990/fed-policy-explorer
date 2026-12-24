@@ -1,80 +1,21 @@
-name: Test and Pages
-
+name: Macro frontend checks
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches: [vercel-macro]
   workflow_dispatch:
-  schedule:
-    - cron: "0 */4 * * *"
-
 permissions:
   contents: read
-
-concurrency:
-  group: fed-policy-explorer-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      needed: ${{ steps.compare.outputs.needed }}
-    steps:
-      - id: compare
-        run: |
-          needed=true
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            curl --retry 2 -fsSL https://raw.githubusercontent.com/cool1990/Macro-Data-Hub/main/api/v1/fed/package.json -o package.json
-            latest=$(sha256sum package.json | cut -d' ' -f1)
-            deployed=$(curl -fsSL https://cool1990.github.io/fed-policy-explorer/hub.json | jq -r .package_sha256 || true)
-            if [[ "$latest" == "$deployed" ]]; then needed=false; fi
-          fi
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
-  test:
-    needs: changes
-    if: needs.changes.outputs.needed == 'true'
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/checkout@v4
-        with:
-          repository: cool1990/Macro-Data-Hub
-          path: .hub
-          persist-credentials: false
-          sparse-checkout: api/v1
-      - run: python3 scripts/install_hub.py .hub
-      - name: Validate snapshot and unit tests
-        run: |
-          python3 scripts/validate_snapshot.py
-          python3 -m unittest discover -s tests -v
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm test
       - run: npm run typecheck
+      - run: npm test
       - run: npm run build
-      - run: python3 scripts/build_center.py .hub
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
-        with:
-          path: dist
-
-  deploy:
-    if: github.event_name != 'pull_request'
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - run: test -z "$(find dist -type f -name '*.json')" && test ! -d dist/data && test ! -d dist/hub
